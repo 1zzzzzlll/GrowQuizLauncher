@@ -1,6 +1,6 @@
 {
-  "version": "2026-fall-w12-080e67a2",
-  "updatedAt": "2026-11-27T12:21:58Z",
+  "version": "2026-fall-w12-e8bcfc2a",
+  "updatedAt": "2026-11-30T11:43:07Z",
   "semester": "2026-2027学年第一学期（上册）",
   "teachingWeek": 12,
   "totalWeeks": 18,
@@ -35,8 +35,8 @@
       "grade": 4,
       "url": "questions/age_10.json",
       "count": 46,
-      "bytes": 18972,
-      "sha256": "b12986370389719f0d2fc737ac1d8b05a2c088c9806a68941076f40bb182c007"
+      "bytes": 18738,
+      "sha256": "1197e12410b2aa89e44200b8042ed88a3b14ae37540cae2e21dfae616e334be3"
     },
     {
       "age": 11,
@@ -75,8 +75,8 @@
       "grade": 9,
       "url": "questions/age_15.json",
       "count": 44,
-      "bytes": 18959,
-      "sha256": "b8fe6be21d3feaa1d3d713c290012867d31df00caeca35c0c152da6f34cdc852"
+      "bytes": 19223,
+      "sha256": "faeb126563b0758c4376805eb7cb1871964db7dfb1bb45c305c871d061c075c5"
     }
   ]
 }
