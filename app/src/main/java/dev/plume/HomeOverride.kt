@@ -159,6 +159,7 @@ class HomeOverride : AccessibilityService() {
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             dev.plume.quiz.AppBlock.invalidateIcon(i.data?.schemeSpecificPart)
+            QuizReturn.invalidateCache()
             loadHomes()
         }
     }

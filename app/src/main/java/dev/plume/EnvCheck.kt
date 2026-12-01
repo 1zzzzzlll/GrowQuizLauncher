@@ -39,7 +39,7 @@ object EnvCheck {
     )
 
     val ADB_OVERLAY = listOf("adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow")
-    val ADB_EXACT_ALARM = listOf("adb shell pm grant $PKG android.permission.SCHEDULE_EXACT_ALARM")
+    val ADB_EXACT_ALARM = listOf("adb shell appops set $PKG SCHEDULE_EXACT_ALARM allow")
     val ADB_BATTERY = listOf("adb shell dumpsys deviceidle whitelist +$PKG")
     val ADB_NOTIFICATION = listOf("adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS")
     val ADB_FULL_SCREEN = listOf("adb shell appops set $PKG USE_FULL_SCREEN_INTENT allow")

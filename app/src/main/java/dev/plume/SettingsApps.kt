@@ -32,6 +32,7 @@ object SettingsApps {
         Vendor.TCL -> listOf("com.tcl.settings")
         Vendor.SKYWORTH -> listOf("com.skyworth.setting", "com.coocaa.os.softsettings")
         Vendor.KONKA -> listOf("com.konka.tvsettings")
+        Vendor.HUAWEI -> listOf("com.huawei.homevision.settings")
         else -> emptyList()
     }
 }

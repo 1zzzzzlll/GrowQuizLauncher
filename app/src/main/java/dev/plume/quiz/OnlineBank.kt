@@ -75,6 +75,21 @@ object OnlineBanks {
         return SYNC_INTERVAL_MIN_MS + ((SYNC_INTERVAL_MAX_MS - SYNC_INTERVAL_MIN_MS) * clamped).toLong()
     }
 
+    /**
+     * Whether [OnlineBankStore.ensureStarted] should reschedule an overdue background check.
+     * Skips nudging when a check is already running or a queued check is due within the normal
+     * startup jitter window, preventing duplicate back-to-back syncs across rapid resumes.
+     */
+    fun shouldNudgeSync(
+        syncing: Boolean,
+        nextAt: Long,
+        now: Long,
+        pendingDelayMs: Long?,
+    ): Boolean {
+        if (syncing || nextAt !in 1..now) return false
+        return pendingDelayMs == null || pendingDelayMs > START_DELAY_MAX_MS
+    }
+
     /** Parses manifest.json; returns null when the payload is missing or malformed. */
     fun parseManifest(base: String, raw: String): OnlineManifest? = try {
         val root = JSONObject(raw)

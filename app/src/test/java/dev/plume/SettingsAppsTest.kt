@@ -71,7 +71,7 @@ class SettingsAppsTest {
             SettingsApps.vendorFallbackPackages(Vendor.SKYWORTH),
         )
         assertEquals(listOf("com.konka.tvsettings"), SettingsApps.vendorFallbackPackages(Vendor.KONKA))
-        assertEquals(emptyList<String>(), SettingsApps.vendorFallbackPackages(Vendor.HUAWEI))
+        assertEquals(listOf("com.huawei.homevision.settings"), SettingsApps.vendorFallbackPackages(Vendor.HUAWEI))
         assertEquals(emptyList<String>(), SettingsApps.vendorFallbackPackages(Vendor.OTHER))
     }
 }

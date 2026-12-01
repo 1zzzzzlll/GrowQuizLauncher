@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The video the quiz covered, remembered so the page can hand it back.
@@ -31,8 +33,77 @@ object QuizReturn {
     /** A player left behind longer ago than this is not "the video the quiz interrupted". */
     const val MAX_AGE_MS = 6 * 60 * 60 * 1000L
 
-    /** Windows that are never a video: the system's own UI never plays anything. */
-    private val NOT_A_PLAYER = setOf("android", "com.android.systemui", "com.android.settings")
+    /** Windows that are never a video: system UI, TV settings, and vendor ad overlays never play shows. */
+    private val NOT_A_PLAYER = setOf(
+        "android",
+        "com.android.systemui",
+        "com.android.settings",
+        "com.android.tv.settings",
+        "com.xiaomi.mitv.settings",
+        "com.tcl.settings",
+        "com.huawei.homevision.settings",
+        "com.konka.tvsettings",
+        "com.konka.systemadvert",
+        "com.skyworth.setting",
+        "com.coocaa.os.softsettings",
+    )
+
+    private val trackableCache = ConcurrentHashMap<String, Boolean>()
+    @Volatile private var cachedImes: Set<String> = emptySet()
+    @Volatile private var imeLoadedAt = 0L
+    private const val IME_REFRESH_MS = 60_000L
+
+    fun invalidateCache() {
+        trackableCache.clear()
+        imeLoadedAt = 0L
+    }
+
+    /**
+     * Pure-JVM rule: whether a foreground window change for [pkg] represents a real user app worth
+     * returning to after a quiz. Filters out system UI, TV settings, IME popups (e.g. Sogou TV
+     * keyboard appearing over a player), launchers, blocked apps, and non-launchable overlays.
+     */
+    internal fun isTrackablePackage(
+        pkg: String?,
+        selfPkg: String,
+        imePackages: Set<String> = emptySet(),
+        hasLaunchIntent: Boolean = true,
+        isHome: Boolean = false,
+        isBlocked: Boolean = false,
+    ): Boolean {
+        if (pkg.isNullOrBlank()) return false
+        if (pkg == selfPkg || pkg in NOT_A_PLAYER) return false
+        if (pkg in imePackages || pkg.contains("inputmethod", ignoreCase = true)) return false
+        if (isBlocked || isHome || !hasLaunchIntent) return false
+        return true
+    }
+
+    private fun imePackages(context: Context): Set<String> {
+        val now = SystemClock.elapsedRealtime()
+        if (imeLoadedAt > 0L && now - imeLoadedAt < IME_REFRESH_MS) return cachedImes
+        val imes = runCatching {
+            val imm = context.getSystemService(InputMethodManager::class.java)
+            imm?.inputMethodList?.mapNotNull { it.packageName }?.toSet().orEmpty()
+        }.getOrDefault(emptySet())
+        cachedImes = imes
+        imeLoadedAt = now
+        return imes
+    }
+
+    private fun canTrack(context: Context, pkg: String): Boolean {
+        if (dev.plume.quiz.AppBlock.isBlocked(context, pkg)) return false
+        val imes = imePackages(context)
+        if (!isTrackablePackage(pkg, context.packageName, imePackages = imes)) return false
+        return trackableCache.getOrPut(pkg) {
+            isTrackablePackage(
+                pkg = pkg,
+                selfPkg = context.packageName,
+                imePackages = imes,
+                hasLaunchIntent = launchIntent(context, pkg) != null,
+                isHome = isHome(context, pkg),
+            )
+        }
+    }
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -44,15 +115,15 @@ object QuizReturn {
     /**
      * Records the app a window just opened. Called by [HomeOverride] for every foreground change,
      * and by the desktop when it starts an app (the fallback for TVs without the accessibility
-     * service). Our own package is skipped: the quiz page must not overwrite what it covered.
+     * service). Our own package, IME popups, settings and non-launchable system overlays are skipped
+     * so they never overwrite the real player underneath.
      *
      * Uses monotonic [SystemClock.elapsedRealtime] paired with [Settings.Global.BOOT_COUNT] so an
      * early-boot NTP clock jump cannot turn a 10-second-old app into a 685-day-old record.
      */
     fun note(context: Context, pkg: String?) {
         if (pkg.isNullOrBlank()) return
-        if (pkg == context.packageName || pkg in NOT_A_PLAYER) return
-        if (dev.plume.quiz.AppBlock.isBlocked(context, pkg)) return
+        if (!canTrack(context, pkg)) return
         prefs(context).edit()
             .putString(KEY_PKG, pkg)
             .putLong(KEY_AT, SystemClock.elapsedRealtime())

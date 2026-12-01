@@ -259,4 +259,11 @@ class QuizLockTest {
         assertFalse(QuizLock.shouldInterruptForRest(resting = true, explaining = true, restForced = false))
         assertTrue(QuizLock.shouldInterruptForRest(resting = true, explaining = true, restForced = true))
     }
+
+    @Test
+    fun `routine alarm skips sleeping screen while forced rest still opens`() {
+        assertTrue(QuizLock.shouldOpenOnAlarm(screenInteractive = true, resting = false))
+        assertFalse(QuizLock.shouldOpenOnAlarm(screenInteractive = false, resting = false))
+        assertTrue(QuizLock.shouldOpenOnAlarm(screenInteractive = false, resting = true))
+    }
 }

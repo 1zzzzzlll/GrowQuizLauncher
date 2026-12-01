@@ -95,9 +95,15 @@ object OnlineBankStore {
             val jitter = OnlineBanks.initialDelayMs(neverSynced)
             val wait = if (nextAt <= now) jitter else maxOf(jitter, nextAt - now)
             scheduleIn(app, wait, force = false)
-        } else if (nextAt in 1..now && !syncing) {
-            // Doze may have paused the background timer while the TV slept; wake it with small jitter.
-            scheduleIn(app, OnlineBanks.initialDelayMs(neverSynced = false), force = false)
+        } else {
+            val task = pendingTask
+            val pendingDelay = if (task != null && !task.isDone && !task.isCancelled) {
+                task.getDelay(TimeUnit.MILLISECONDS).coerceAtLeast(0L)
+            } else null
+            if (OnlineBanks.shouldNudgeSync(syncing, nextAt, now, pendingDelay)) {
+                // Doze may have paused the background timer while the TV slept; wake it with small jitter.
+                scheduleIn(app, OnlineBanks.initialDelayMs(neverSynced = false), force = false)
+            }
         }
     }
 
@@ -112,7 +118,7 @@ object OnlineBankStore {
 
     @Synchronized
     private fun scheduleIn(app: Context, delayMs: Long, force: Boolean) {
-        if (force) pendingTask?.cancel(false)
+        pendingTask?.cancel(false)
         pendingTask = scheduler.schedule(
             { runSync(app, force) },
             delayMs.coerceAtLeast(0L),

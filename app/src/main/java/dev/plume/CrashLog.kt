@@ -15,6 +15,8 @@ object CrashLog {
     private const val PREFS = "crash_log"
     private const val KEY_TRACE = "trace"
     private const val KEY_AT = "at"
+    private const val KEY_SHOWN_AT = "shown_at"
+    private const val KEY_UPLOADED_AT = "uploaded_at"
     private const val MAX_CHARS = 6000
 
     fun install(context: Context) {
@@ -40,6 +42,12 @@ object CrashLog {
         }
     }
 
+    /** Pure-JVM rule: a stored crash should be shown once when newer than the last acknowledged crash. */
+    internal fun shouldShow(crashAt: Long, shownAt: Long): Boolean = crashAt > 0L && crashAt > shownAt
+
+    /** Pure-JVM rule: a stored crash still needs to reach the server when newer than the last upload. */
+    internal fun shouldUpload(crashAt: Long, uploadedAt: Long): Boolean = crashAt > 0L && crashAt > uploadedAt
+
     /** The stored crash, with its time; null when there is none. Does not clear it. */
     fun peek(context: Context): String? {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -47,6 +55,35 @@ object CrashLog {
         val at = p.getLong(KEY_AT, 0L)
         val when_ = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(at))
         return "$when_\n$trace"
+    }
+
+    /** The stored crash only when the TV dialog has not surfaced it yet. */
+    fun peekUnshown(context: Context): String? {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val at = p.getLong(KEY_AT, 0L)
+        if (!shouldShow(at, p.getLong(KEY_SHOWN_AT, 0L))) return null
+        return peek(context)
+    }
+
+    /** Marks the crash dialog acknowledged without erasing the full trace before [ReportUpload] sends it. */
+    fun markShown(context: Context) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val at = p.getLong(KEY_AT, 0L)
+        if (at > 0L) p.edit().putLong(KEY_SHOWN_AT, at).apply()
+    }
+
+    /** True when a crash has not been included in a successful compatibility report upload yet. */
+    fun hasUnuploaded(context: Context): Boolean {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (p.getString(KEY_TRACE, null).isNullOrEmpty()) return false
+        return shouldUpload(p.getLong(KEY_AT, 0L), p.getLong(KEY_UPLOADED_AT, 0L))
+    }
+
+    /** Marks the current stored crash as uploaded so it no longer bypasses the report throttle. */
+    fun markUploaded(context: Context) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val at = p.getLong(KEY_AT, 0L)
+        if (at > 0L) p.edit().putLong(KEY_UPLOADED_AT, at).apply()
     }
 
     fun clear(context: Context) {

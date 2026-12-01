@@ -288,6 +288,17 @@ internal fun dropSessions(c: Context) {
 
 internal fun <T> preferTvApps(tv: List<T>, other: List<T>, pkg: (T) -> String) = (tv + other).distinctBy(pkg)
 
+/**
+ * Only list launcher entries this app is allowed to start. Some TV firmwares (e.g. Xiaomi MiTV's
+ * `com.mitv.tvhome/.MainActivityUserMode`) advertise CATEGORY_LAUNCHER on an activity guarded by a
+ * signature-only permission, which throws SecurityException when clicked.
+ */
+internal fun isLaunchableActivity(
+    exported: Boolean,
+    permission: String?,
+    hasPermission: (String) -> Boolean,
+): Boolean = exported && (permission.isNullOrBlank() || hasPermission(permission))
+
 class MainActivity : Activity() {
 
     /**
@@ -412,14 +423,15 @@ class MainActivity : Activity() {
         // GrowQuiz: the daily compatibility report (device probe + fresh diagnostics) goes home from
         // here; throttled inside, so this costs nothing on most starts.
         ReportUpload.maybeUpload(this)
-        // GrowQuiz: a TV has no logcat in reach — surface the last crash once, then forget it.
-        CrashLog.peek(this)?.let { trace ->
+        // GrowQuiz: a TV has no logcat in reach — surface the last crash once without erasing the
+        // full stack before ReportUpload has uploaded it to the server.
+        CrashLog.peekUnshown(this)?.let { trace ->
             ui.post {
                 if (isFinishing || isDestroyed) return@post
                 AlertDialog.Builder(this)
                     .setTitle("应用上次异常退出，已记录现场")
                     .setMessage(trace)
-                    .setPositiveButton(R.string.confirm_button) { _, _ -> CrashLog.clear(this) }
+                    .setPositiveButton(R.string.confirm_button) { _, _ -> CrashLog.markShown(this) }
                     .show()
             }
         }
@@ -4079,7 +4091,13 @@ class MainActivity : Activity() {
         fun query(category: String) = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category), 0)
             .map { it.activityInfo to category }
         return preferTvApps(query(Intent.CATEGORY_LEANBACK_LAUNCHER), query(Intent.CATEGORY_LAUNCHER)) { it.first.packageName }
-            .filter { (a, _) -> a.packageName != packageName && a.packageName != TV_SETTINGS }
+            .filter { (a, _) ->
+                a.packageName != packageName &&
+                    a.packageName != TV_SETTINGS &&
+                    isLaunchableActivity(a.exported, a.permission) {
+                        checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+                    }
+            }
             .map { (a, category) ->
                 App(
                     a.packageName,
@@ -4689,8 +4707,13 @@ class MainActivity : Activity() {
                     if (dev.plume.quiz.AppBlock.isBlocked(this, pkg)) {
                         dev.plume.quiz.AppBlock.intercept(this, pkg, wasRunning = false)
                     } else {
-                        (packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: packageManager.getLaunchIntentForPackage(pkg))
-                            ?.let { startActivity(it) }
+                        try {
+                            (packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: packageManager.getLaunchIntentForPackage(pkg))
+                                ?.let { startActivity(it) }
+                        } catch (e: Exception) {
+                            DiagLog.event("app_launch_fail", pkg, mapOf("why" to (e.message ?: e.javaClass.simpleName)))
+                            toast("无法打开该应用")
+                        }
                     }
                     Unit
                 }
@@ -5268,7 +5291,33 @@ class MainActivity : Activity() {
                 returnTo = focusKey(from)
             } else startApp(a.launch, from)
         } catch (e: Exception) {
-            (packageManager.getLeanbackLaunchIntentForPackage(a.pkg) ?: packageManager.getLaunchIntentForPackage(a.pkg))?.let { startApp(it, from) }
+            val fallback = packageManager.getLeanbackLaunchIntentForPackage(a.pkg)
+                ?: packageManager.getLaunchIntentForPackage(a.pkg)
+            val opened = fallback != null && try {
+                startApp(fallback, from)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (!opened) {
+                // Some stock TV launchers (e.g. Xiaomi com.mitv.tvhome) guard their LAUNCHER entry
+                // with a signature permission; try plain CATEGORY_HOME for that package before failing.
+                val openedHome = try {
+                    startActivity(
+                        Intent(Intent.ACTION_MAIN)
+                            .addCategory(Intent.CATEGORY_HOME)
+                            .setPackage(a.pkg)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                if (!openedHome) {
+                    DiagLog.event("app_launch_fail", a.pkg, mapOf("why" to (e.message ?: e.javaClass.simpleName)))
+                    toast("无法打开该应用")
+                }
+            }
         }
     }
 
@@ -5678,18 +5727,37 @@ class MainActivity : Activity() {
     private fun checkUpdate(force: Boolean) {
         if (UPDATE_BASE.isBlank()) return // built without secrets.properties: there is no server to ask
         if (checking || !force && System.currentTimeMillis() - prefs.getLong("upd_time", 0) < 24 * 3600_000L) return
+        if (!force) {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true) return
+        }
         checking = true
         if (force) renderUpdatePages()
         io.execute {
             var file = ""
-            val latest = try {
-                val meta = getJson("$UPDATE_BASE/latest.json")
-                file = meta.optString("apk", "")
-                meta.getString("version").removePrefix("v")
-            } catch (e: Exception) {
-                android.util.Log.w("Plume", "update check failed ($e)")
-                DiagLog.event("update_check_fail", e.message ?: e.javaClass.simpleName)
-                null
+            var latest: String? = null
+            var lastErr: Exception? = null
+            val maxAttempts = if (force) 1 else 2
+            for (attempt in 0 until maxAttempts) {
+                try {
+                    val meta = getJson("$UPDATE_BASE/latest.json")
+                    file = meta.optString("apk", "")
+                    latest = meta.getString("version").removePrefix("v")
+                    lastErr = null
+                    break
+                } catch (e: Exception) {
+                    lastErr = e
+                    if (attempt + 1 < maxAttempts && e is java.net.UnknownHostException) {
+                        runCatching { Thread.sleep(5_000L) }
+                        continue
+                    }
+                    break
+                }
+            }
+            if (lastErr != null) {
+                android.util.Log.w("Plume", "update check failed ($lastErr)")
+                DiagLog.event("update_check_fail", lastErr.message ?: lastErr.javaClass.simpleName)
             }
             if (latest != null) prefs.edit()
                 .putString("upd_ver", latest)
@@ -6423,7 +6491,13 @@ class MainActivity : Activity() {
         try {
             startApp(Intent.parseUri(p.intent, Intent.URI_INTENT_SCHEME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), from)
         } catch (e: Exception) {
-            p.pkg?.let { packageManager.getLeanbackLaunchIntentForPackage(it) }?.let { startApp(it, from) }
+            try {
+                p.pkg?.let { packageManager.getLeanbackLaunchIntentForPackage(it) ?: packageManager.getLaunchIntentForPackage(it) }
+                    ?.let { startApp(it, from) }
+            } catch (e2: Exception) {
+                DiagLog.event("app_launch_fail", p.pkg.orEmpty(), mapOf("why" to (e2.message ?: e2.javaClass.simpleName)))
+                toast("无法打开该应用")
+            }
         }
     }
 

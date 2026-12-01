@@ -193,20 +193,29 @@ async def _edge_synth_once(text: str, voice: str, proxy: str = "") -> bytes:
 
 
 def _synthesize(text: str, voice: str) -> bytes:
+    """Synthesize with bounded total budget (<11.5 s) so responses finish before client read timeouts."""
     primary = EXPLICIT_PROXY
-    attempts: list[tuple[str, float]] = [(primary, 8.0), (primary, 8.0)]
+    attempts: list[tuple[str, float]] = [(primary, 5.0), (primary, 5.5), (primary, 4.5)]
     if not primary and FALLBACK_PROXY:
-        attempts.append((FALLBACK_PROXY, 10.0))
+        attempts.append((FALLBACK_PROXY, 6.0))
     last_err: Exception | None = None
     with _SYNTH_SEM:
-        for idx, (proxy, timeout_s) in enumerate(attempts):
+        deadline = time.monotonic() + 11.2
+        for idx, (proxy, cap_s) in enumerate(attempts):
+            remaining = deadline - time.monotonic()
+            if idx > 0 and remaining < 1.8:
+                break
+            timeout_s = min(cap_s, max(2.0, remaining))
             try:
                 raw = asyncio.run(asyncio.wait_for(_edge_synth_once(text, voice, proxy=proxy), timeout=timeout_s))
                 return _normalize_mp3(raw)
             except Exception as e:
                 last_err = e
                 if idx + 1 < len(attempts):
-                    time.sleep(0.12)
+                    msg = str(e)
+                    pause = 0.45 if ("No audio" in msg or "empty audio" in msg) else 0.15
+                    if deadline - time.monotonic() > pause + 1.8:
+                        time.sleep(pause)
     raise RuntimeError(f"synth failed: {last_err}")
 
 

@@ -18,15 +18,23 @@
 
 import hashlib
 import json
+import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # Windows local dev/testing
+    fcntl = None
+
 REPO = "1zzzzzlll/GrowQuizLauncher"
 DEST = Path("/root/nginx/web/growquiz")
 CACHE_DIR = Path("/root/growquiz/bank-cache")
+LOCK_FILE = Path("/tmp/growquiz-sync.lock")
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 CONTENTS_API = f"https://api.github.com/repos/{REPO}/contents/question-bank"
 RAW_BANK_BASE = f"https://raw.githubusercontent.com/{REPO}/main/question-bank"
@@ -38,7 +46,7 @@ def fetch(url: str, accept: str = "*/*", dest=None, timeout: int = 30) -> bytes:
     last_err: Exception | None = None
     for attempt in range(3):
         try:
-            req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "growquiz-sync/2.1"})
+            req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "growquiz-sync/2.2"})
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 if dest is None:
                     return r.read()
@@ -52,6 +60,8 @@ def fetch(url: str, accept: str = "*/*", dest=None, timeout: int = 30) -> bytes:
             if dest is not None:
                 dest.seek(0)
                 dest.truncate(0)
+            if isinstance(exc, urllib.error.HTTPError) and exc.code in (403, 404, 429):
+                break
             if attempt < 2:
                 time.sleep(1.5 * (attempt + 1))
     assert last_err is not None
@@ -60,9 +70,13 @@ def fetch(url: str, accept: str = "*/*", dest=None, timeout: int = 30) -> bytes:
 
 def atomic_write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".part")
-    tmp.write_bytes(data)
-    tmp.replace(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.part")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def git_blob_sha1(data: bytes) -> str:
@@ -203,19 +217,23 @@ def sync_release() -> None:
     current = json.loads(latest_path.read_text(encoding="utf-8")) if latest_path.is_file() else {}
     target = DEST / asset["name"]
     if not (current.get("version") == version and target.is_file() and target.stat().st_size == asset["size"]):
-        tmp = DEST / (asset["name"] + ".part")
-        with open(tmp, "wb") as f:
-            fetch(asset["url"], "application/octet-stream", dest=f, timeout=300)
-        if tmp.stat().st_size != asset["size"]:
-            tmp.unlink()
-            raise RuntimeError(f"下载不完整: {asset['name']}")
-        tmp.rename(target)
+        tmp = DEST / f"{asset['name']}.{os.getpid()}.part"
+        try:
+            with open(tmp, "wb") as f:
+                fetch(asset["url"], "application/octet-stream", dest=f, timeout=300)
+            if tmp.stat().st_size != asset["size"]:
+                raise RuntimeError(f"下载不完整: {asset['name']}")
+            tmp.replace(target)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
         print(f"已下载 {asset['name']}")
     notes = rel.get("body") or ""
-    (DEST / "release_notes.md").write_text(notes, encoding="utf-8")
-    latest_path.write_text(
-        json.dumps({"version": version, "apk": asset["name"], "notes": notes}, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8")
+    atomic_write_bytes(DEST / "release_notes.md", notes.encode("utf-8"))
+    atomic_write_bytes(
+        latest_path,
+        (json.dumps({"version": version, "apk": asset["name"], "notes": notes}, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+    )
     print(f"已同步发版 {version}: {asset['name']}")
 
 
@@ -352,20 +370,45 @@ def sync_question_bank(dest_root: Path = DEST) -> None:
     print(f"已同步在线题库 {manifest['version']}（{prog['semester']} 第{prog['teachingWeek']}周，共 {len(shards_meta)} 个年龄段 {total_q} 题）")
 
 
+def _acquire_lock():
+    if fcntl is None:
+        return None
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd = open(LOCK_FILE, "w", encoding="utf-8")
+    try:
+        fcntl.flock(fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fd.write(f"{os.getpid()}\n")
+        fd.flush()
+        return fd
+    except BlockingIOError:
+        fd.close()
+        return False
+
+
 def main() -> None:
-    errors: list[str] = []
+    lock_fd = _acquire_lock()
+    if lock_fd is False:
+        return
     try:
-        sync_release()
-    except Exception as exc:
-        errors.append(f"release 同步失败: {exc}")
-        print(errors[-1], file=sys.stderr)
-    try:
-        sync_question_bank()
-    except Exception as exc:
-        errors.append(f"在线题库同步失败: {exc}")
-        print(errors[-1], file=sys.stderr)
-    if errors:
-        sys.exit(1)
+        errors: list[str] = []
+        try:
+            sync_release()
+        except Exception as exc:
+            errors.append(f"release 同步失败: {exc}")
+            print(errors[-1], file=sys.stderr)
+        try:
+            sync_question_bank()
+        except Exception as exc:
+            errors.append(f"在线题库同步失败: {exc}")
+            print(errors[-1], file=sys.stderr)
+        if errors:
+            sys.exit(1)
+    finally:
+        if lock_fd:
+            try:
+                fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+            finally:
+                lock_fd.close()
 
 
 if __name__ == "__main__":

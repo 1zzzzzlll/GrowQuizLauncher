@@ -28,10 +28,11 @@ import java.util.concurrent.CountDownLatch
 object CloudTts {
     private const val CLIP_CACHE_BYTES = 40L * 1024 * 1024
     private const val CONNECT_TIMEOUT_MS = 4_500
-    private const val READ_TIMEOUT_MS = 12_000
+    private const val READ_TIMEOUT_MS = 14_000
     private const val PREFETCH_CONNECT_TIMEOUT_MS = 4_000
-    private const val PREFETCH_READ_TIMEOUT_MS = 12_000
-    private const val COOLDOWN_MS = 12_000L
+    private const val PREFETCH_READ_TIMEOUT_MS = 15_000
+    internal const val COOLDOWN_MS = 12_000L
+    internal const val DNS_COOLDOWN_MS = 5_000L
     private const val RETRY_PAUSE_MS = 120L
     private const val SPEAKING_TAIL_MS = 450L
     private const val MIN_VALID_MP3_BYTES = 200L
@@ -70,6 +71,9 @@ object CloudTts {
         untilMs > 0L && nowMs < untilMs
 
     internal fun shouldTripCooldown(background: Boolean): Boolean = !background
+
+    internal fun cooldownDurationMs(isDnsFailure: Boolean): Long =
+        if (isDnsFailure) DNS_COOLDOWN_MS else COOLDOWN_MS
 
     internal fun maxAttempts(background: Boolean): Int = if (background) 1 else 2
 
@@ -280,7 +284,8 @@ object CloudTts {
         if (shouldTripCooldown(background) && (expectedGen < 0 || expectedGen == gen)) {
             val now = SystemClock.elapsedRealtime()
             val wasCooling = isCoolingDownAt(cooldownUntil, now)
-            cooldownUntil = now + COOLDOWN_MS
+            val dnsFail = lastError is java.net.UnknownHostException
+            cooldownUntil = now + cooldownDurationMs(dnsFail)
             if (!wasCooling && lastError != null) {
                 android.util.Log.w("GrowQuiz", "cloud tts unavailable, falling back offline", lastError)
                 DiagLog.event("tts_cloud_fail", lastError.message ?: lastError.javaClass.simpleName)

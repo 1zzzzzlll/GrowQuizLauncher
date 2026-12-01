@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import dev.plume.DiagLog
 import dev.plume.Vendor
@@ -32,11 +33,17 @@ class QuizAlarmReceiver : BroadcastReceiver() {
         // alarm that never produced a quiz_open was swallowed silently (background-start rules
         // throw nothing), and only this look-back can see it.
         auditSwallowed(context)
+        val interactive = context.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        val kv = mutableMapOf<String, String>()
+        if (due > 0) kv["lateMs"] = (System.currentTimeMillis() - due).toString()
+        if (!QuizLock.shouldOpenOnAlarm(interactive, resting = false)) {
+            kv["sleep"] = "1"
+            DiagLog.event("alarm_fired", "", kv)
+            return
+        }
         prefs.lastAlarmAt = System.currentTimeMillis()
         // GrowQuiz: the report pairs this event with QuizActivity's quiz_open; an alarm_fired with
         // no quiz_open soon after means the firmware swallowed the start (background-start rules).
-        val kv = mutableMapOf<String, String>()
-        if (due > 0) kv["lateMs"] = (System.currentTimeMillis() - due).toString()
         DiagLog.event("alarm_fired", "", kv)
         // Give the bundled neural voice a head start while the activity window opens.
         dev.plume.voice.Voice.warm(context)

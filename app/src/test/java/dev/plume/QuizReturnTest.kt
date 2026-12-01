@@ -1,7 +1,9 @@
 package dev.plume
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The rule that decides whether a finished quiz hands a player back. */
@@ -60,5 +62,21 @@ class QuizReturnTest {
             "com.xiaodianshi.tv.yst",
             QuizReturn.pick("com.xiaodianshi.tv.yst", appAt = 20_000, appBoot = 5, desktopAt = 999_000, desktopBoot = 4, now = 40_000, currentBoot = 5, maxAgeMs = 6 * hour),
         )
+    }
+
+    @Test
+    fun `ime, tv settings, ad overlays, launchers, and non-launchables never overwrite real players`() {
+        val self = "dev.plume.growquiz"
+        val imes = setOf("com.baidu.input_tv")
+        assertTrue(QuizReturn.isTrackablePackage("com.fongmi.android.tv", self, imes))
+        assertFalse(QuizReturn.isTrackablePackage("com.sohu.inputmethod.sogou.tv", self, imes))
+        assertFalse(QuizReturn.isTrackablePackage("com.baidu.input_tv", self, imes))
+        assertFalse(QuizReturn.isTrackablePackage("com.android.tv.settings", self, imes))
+        assertFalse(QuizReturn.isTrackablePackage("com.huawei.homevision.settings", self, imes))
+        assertFalse(QuizReturn.isTrackablePackage("com.konka.systemadvert", self, imes))
+        assertFalse(QuizReturn.isTrackablePackage(self, self, imes))
+        assertFalse(QuizReturn.isTrackablePackage("com.some.overlay", self, imes, hasLaunchIntent = false))
+        assertFalse(QuizReturn.isTrackablePackage("com.mitv.tvhome", self, imes, isHome = true))
+        assertFalse(QuizReturn.isTrackablePackage("com.blocked.game", self, imes, isBlocked = true))
     }
 }

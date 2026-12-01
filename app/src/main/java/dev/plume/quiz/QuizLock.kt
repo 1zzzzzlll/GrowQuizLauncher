@@ -124,6 +124,14 @@ object QuizLock {
             lastScheduleAt >= bootAt
 
     /**
+     * Whether a fired alarm should open QuizActivity now. A parent-triggered forced rest always
+     * runs; a routine scheduled alarm skips sleeping/screen-off devices so overnight Doze wake-ups
+     * do not pre-open stale quizzes on an unattended TV.
+     */
+    fun shouldOpenOnAlarm(screenInteractive: Boolean, resting: Boolean): Boolean =
+        resting || screenInteractive
+
+    /**
      * Whether an alarm or parent command should call startActivity for QuizActivity.
      *
      * When the question page is already visibly in front of the child and this is a routine alarm

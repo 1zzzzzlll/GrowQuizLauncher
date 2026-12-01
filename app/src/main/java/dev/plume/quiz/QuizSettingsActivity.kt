@@ -155,12 +155,33 @@ class QuizSettingsActivity : Activity() {
         } ?: return
         try {
             startActivity(page)
-        } catch (e: ActivityNotFoundException) {
-            // Some TV firmwares ship no settings page at all (a Huawei vision screen had none): say so
-            // instead of crashing, and record it so the report shows which firmware that was.
-            dev.plume.DiagLog.event("settings_open_fail", "need=$need")
-            Toast.makeText(this, "本机没有可打开的系统设置页面", Toast.LENGTH_LONG).show()
+            return
+        } catch (_: Exception) {
         }
+        try {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+            return
+        } catch (_: Exception) {
+        }
+        for (pkg in dev.plume.SettingsApps.vendorFallbackPackages(dev.plume.Vendor.current)) {
+            val launch = packageManager.getLeanbackLaunchIntentForPackage(pkg)
+                ?: packageManager.getLaunchIntentForPackage(pkg)
+                ?: continue
+            try {
+                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                dev.plume.DiagLog.event(
+                    "settings_open_fallback",
+                    pkg,
+                    mapOf("action" to "need=$need", "vendor" to dev.plume.Vendor.current),
+                )
+                return
+            } catch (_: Exception) {
+            }
+        }
+        // Some TV firmwares ship no settings page at all: say so instead of crashing, and record it
+        // so the report shows which firmware that was.
+        dev.plume.DiagLog.event("settings_open_fail", "need=$need")
+        Toast.makeText(this, "本机没有可打开的系统设置页面", Toast.LENGTH_LONG).show()
     }
 
     private fun granted(need: QuizLock.Need): Boolean = when (need) {

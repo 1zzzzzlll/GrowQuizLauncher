@@ -121,4 +121,10 @@ class EnvCheckTest {
         assertEquals(State.FAIL, row.state)
         assertTrue(row.fix.contains("已检测到定时弹题被系统拦截"))
     }
+
+    @Test fun exactAlarmAdbCommandUsesAppops() {
+        val row = items(sdk = 34, exactAlarm = false).first { it.key == Key.EXACT_ALARM }
+        assertEquals(State.FAIL, row.state)
+        assertEquals(listOf("adb shell appops set dev.plume.growquiz SCHEDULE_EXACT_ALARM allow"), row.adb)
+    }
 }

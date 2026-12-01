@@ -133,4 +133,18 @@ class OnlineBankTest {
         }
         assertEquals("74f81fe167d99b4cb41d6d0ccda82278caee9f3e2f25d5e5a3936ff3dcec60d0", OnlineBanks.sha256(f))
     }
+
+    @Test
+    fun shouldNudgeSyncSkipsWhenAlreadyQueuedWithinJitterWindow() {
+        val now = 1_000_000L
+        // Overdue with no pending task -> nudge.
+        assertTrue(OnlineBanks.shouldNudgeSync(syncing = false, nextAt = now - 1_000L, now = now, pendingDelayMs = null))
+        // Overdue with a stale far-future task left from before Doze -> nudge.
+        assertTrue(OnlineBanks.shouldNudgeSync(syncing = false, nextAt = now - 1_000L, now = now, pendingDelayMs = OnlineBanks.START_DELAY_MAX_MS + 1L))
+        // Already queued within startup jitter window -> do NOT stack duplicate runs.
+        assertTrue(!OnlineBanks.shouldNudgeSync(syncing = false, nextAt = now - 1_000L, now = now, pendingDelayMs = 30_000L))
+        // Currently syncing or not yet due -> do NOT nudge.
+        assertTrue(!OnlineBanks.shouldNudgeSync(syncing = true, nextAt = now - 1_000L, now = now, pendingDelayMs = null))
+        assertTrue(!OnlineBanks.shouldNudgeSync(syncing = false, nextAt = now + 60_000L, now = now, pendingDelayMs = null))
+    }
 }

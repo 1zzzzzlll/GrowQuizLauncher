@@ -34,20 +34,50 @@ object ReportUpload {
     private const val KEY_LAST = "last_upload_at"
     private const val KEY_LAST_OK = "last_upload_ok"
     private const val KEY_ID = "device_id"
-    private const val INTERVAL_MS = 12L * 60 * 60 * 1000
+    internal const val INTERVAL_MS = 12L * 60 * 60 * 1000
+    internal const val FAIL_RETRY_MS = 30L * 60 * 1000
+    internal const val CRASH_RETRY_MS = 5L * 60 * 1000
+    private const val DNS_RETRY_WAIT_MS = 5_000L
     private const val MAX_BODY = 512 * 1024
 
     @Volatile private var sending = false
+
+    /**
+     * Pure-JVM throttle decision:
+     * - An un-uploaded crash bypasses the 12-hour interval (guarded by a 5-minute retry floor);
+     * - A failed routine upload retries after 30 minutes instead of waiting 12 hours;
+     * - Healthy routine uploads stay on the 12-hour cadence.
+     */
+    internal fun shouldAttemptUpload(
+        now: Long,
+        lastAttemptAt: Long,
+        lastOk: Boolean,
+        hasUnuploadedCrash: Boolean,
+    ): Boolean {
+        if (lastAttemptAt <= 0L) return true
+        val elapsed = now - lastAttemptAt
+        if (elapsed < 0L) return true // clock jumped backward
+        val wait = when {
+            hasUnuploadedCrash -> CRASH_RETRY_MS
+            !lastOk -> FAIL_RETRY_MS
+            else -> INTERVAL_MS
+        }
+        return elapsed >= wait
+    }
 
     /** One attempt, if the last one is long enough ago and the network is up. Safe to call often. */
     fun maybeUpload(context: Context) {
         if (URL.isBlank() || TOKEN.isBlank()) return // built without secrets.properties: no receiver to talk to
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (System.currentTimeMillis() - prefs.getLong(KEY_LAST, 0L) < INTERVAL_MS) return
+        val now = System.currentTimeMillis()
+        val lastAt = prefs.getLong(KEY_LAST, 0L)
+        val lastOk = prefs.getBoolean(KEY_LAST_OK, true)
+        val hasCrash = CrashLog.hasUnuploaded(app)
+        if (!shouldAttemptUpload(now, lastAt, lastOk, hasCrash)) return
         if (!online(app) || sending) return
         sending = true
-        prefs.edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
+        prefs.edit().putLong(KEY_LAST, now).apply()
         Thread {
             try {
                 val ok = send(app, prefs)
@@ -80,34 +110,44 @@ object ReportUpload {
             DiagLog.event("report_upload_fail", "too_large ${body.length}")
             return false // a flood stays on disk; the trim keeps the newest
         }
-        val conn = (URL(URL).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 10_000
-            readTimeout = 15_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("X-Report-Token", TOKEN)
-        }
-        return try {
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
-            val code = conn.responseCode
-            if (code in 200..299) {
-                DiagLog.event("report_upload_ok", "", mapOf("events" to events.length().toString()))
-                true
-            } else {
-                DiagLog.event("report_upload_fail", "http $code")
-                false
+        // Wake-up / boot Wi-Fi often returns UnknownHostException for a few seconds after reporting
+        // NET_CAPABILITY_INTERNET. Retry once briefly before logging a connection failure.
+        for (attempt in 0..1) {
+            val conn = (URL(URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("X-Report-Token", TOKEN)
             }
-        } catch (e: java.io.IOException) {
-            // Connect vs read: a dead DNS or blocked port reads differently from a slow server.
-            val kind = if (e.message.orEmpty().contains("connect", ignoreCase = true) ||
-                e is java.net.ConnectException || e is java.net.UnknownHostException
-            ) "connect" else "io"
-            DiagLog.event("report_upload_fail", "$kind ${e.message ?: e.javaClass.simpleName}")
-            false
-        } finally {
-            conn.disconnect()
+            try {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    CrashLog.markUploaded(context)
+                    DiagLog.event("report_upload_ok", "", mapOf("events" to events.length().toString()))
+                    return true
+                } else {
+                    DiagLog.event("report_upload_fail", "http $code")
+                    return false
+                }
+            } catch (e: java.io.IOException) {
+                if (attempt == 0 && e is java.net.UnknownHostException) {
+                    runCatching { Thread.sleep(DNS_RETRY_WAIT_MS) }
+                    continue
+                }
+                // Connect vs read: a dead DNS or blocked port reads differently from a slow server.
+                val kind = if (e.message.orEmpty().contains("connect", ignoreCase = true) ||
+                    e is java.net.ConnectException || e is java.net.UnknownHostException
+                ) "connect" else "io"
+                DiagLog.event("report_upload_fail", "$kind ${e.message ?: e.javaClass.simpleName}")
+                return false
+            } finally {
+                conn.disconnect()
+            }
         }
+        return false
     }
 
     private fun online(context: Context): Boolean {

@@ -3,7 +3,6 @@ package dev.plume.voice
 import android.content.Context
 import dev.plume.quiz.QuizPrefs
 import dev.plume.quiz.QuizVoice
-import dev.plume.quiz.SpeechText
 
 /**
  * The one place a page asks for a sentence to be spoken.
@@ -146,7 +145,10 @@ object Voice {
 
     private fun speakPartsOfflineFallback(app: Context, first: String, rest: String) {
         if (canFallbackEmbedded() && EmbeddedTts.isReady()) {
-            EmbeddedTts.speak(app, SpeechText.joinParts(first, rest), flush = true)
+            // Queue stem and options separately so low-power 32-bit TVs finish and play the stem
+            // immediately instead of computing the entire question + options before the first sound.
+            EmbeddedTts.speak(app, first, flush = true)
+            if (rest.isNotBlank()) EmbeddedTts.speak(app, rest, flush = false)
             return
         }
         QuizVoice.warm(app)
@@ -162,7 +164,8 @@ object Voice {
             return
         }
         if (usesEmbedded()) {
-            EmbeddedTts.warmClip(app, SpeechText.joinParts(first, rest))
+            if (first.isNotBlank()) EmbeddedTts.warmClip(app, first)
+            if (rest.isNotBlank()) EmbeddedTts.warmClip(app, rest)
         }
     }
 

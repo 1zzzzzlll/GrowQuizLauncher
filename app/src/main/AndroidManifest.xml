@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Sideloaded parental-quiz launcher: auto-grants exact alarms on Android 13–16 without manual toggle. -->
+    <uses-permission
+        android:name="android.permission.USE_EXACT_ALARM"
+        tools:ignore="ExactAlarm" />
     <!-- In-app updates from GitHub releases. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Uninstall an app from its hold menu. -->
@@ -87,6 +91,7 @@
         <package android:name="com.skyworth.setting" />
         <package android:name="com.coocaa.os.softsettings" />
         <package android:name="com.konka.tvsettings" />
+        <package android:name="com.huawei.homevision.settings" />
         <!-- Fire OS's input switch, for the HDMI tiles (Remap.openInput) -->
         <package android:name="com.amazon.tv.inputpreference.service" />
         <!-- The TV provider (Watch Next, app channels). Stock Android TV makes it visible to all apps;

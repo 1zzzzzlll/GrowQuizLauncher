@@ -114,4 +114,10 @@ class VoicePackTest {
         assertFalse(CloudTts.hasValidCachedFile(tiny))
         assertTrue(CloudTts.hasValidCachedFile(valid))
     }
+
+    @Test fun cloudTtsUsesShorterCooldownForTransientWakeupDnsFailures() {
+        assertEquals(CloudTts.DNS_COOLDOWN_MS, CloudTts.cooldownDurationMs(isDnsFailure = true))
+        assertEquals(CloudTts.COOLDOWN_MS, CloudTts.cooldownDurationMs(isDnsFailure = false))
+        assertTrue(CloudTts.DNS_COOLDOWN_MS < CloudTts.COOLDOWN_MS)
+    }
 }

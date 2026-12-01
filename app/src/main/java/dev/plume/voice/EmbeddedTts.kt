@@ -129,7 +129,7 @@ object EmbeddedTts {
                 val config = OfflineTtsConfig(
                     model = modelCfg,
                     ruleFsts = ruleFsts,
-                    maxNumSentences = 2,
+                    maxNumSentences = 1,
                     silenceScale = 0.35f,
                 )
                 val built = OfflineTts(assetManager = null, config = config)
