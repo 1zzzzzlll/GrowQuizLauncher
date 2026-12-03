@@ -266,4 +266,28 @@ class QuizLockTest {
         assertFalse(QuizLock.shouldOpenOnAlarm(screenInteractive = false, resting = false))
         assertTrue(QuizLock.shouldOpenOnAlarm(screenInteractive = false, resting = true))
     }
+
+    // ---- guardWanted: when the process has to be kept out of the freezer ----
+
+    @Test
+    fun `nothing scheduled needs no guard`() {
+        assertFalse(QuizLock.guardWanted(quizEnabled = false, restScheduleEnabled = false, sessionActive = false))
+    }
+
+    @Test
+    fun `timed questions keep the guard`() {
+        assertTrue(QuizLock.guardWanted(quizEnabled = true, restScheduleEnabled = false, sessionActive = false))
+    }
+
+    // Seen on an Android 16 TV image: with timed questions off and the guard stopped, the system
+    // froze the background launcher a minute later, and the watch counter stopped with it.
+    @Test
+    fun `the scheduled rest keeps the guard with timed questions off`() {
+        assertTrue(QuizLock.guardWanted(quizEnabled = false, restScheduleEnabled = true, sessionActive = false))
+    }
+
+    @Test
+    fun `an open session keeps the guard whatever the switches say`() {
+        assertTrue(QuizLock.guardWanted(quizEnabled = false, restScheduleEnabled = false, sessionActive = true))
+    }
 }

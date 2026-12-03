@@ -54,5 +54,8 @@ class App : Application() {
         dev.plume.quiz.QuizWatchdog.ensure(this)
         // GrowQuiz: pull online textbook-progressed question shards in the background at random intervals.
         dev.plume.quiz.OnlineBankStore.ensureStarted(this)
+        // GrowQuiz: the watch counter samples the system's playback state every 30 seconds while the
+        // process lives; the day's watch time and the scheduled rest both hang on it (see TvWatch).
+        TvWatch.start(this)
     }
 }

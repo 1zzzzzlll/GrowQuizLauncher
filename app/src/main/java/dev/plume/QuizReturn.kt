@@ -105,6 +105,13 @@ object QuizReturn {
         }
     }
 
+    /** Whether [pkg] is an app the child can sit in and watch or play: the rule the watch counter uses. */
+    fun isContentApp(context: Context, pkg: String): Boolean = canTrack(context, pkg)
+
+    /** Whether [pkg] is a keyboard: its window sits over the app in front and says nothing about it. */
+    fun isInputMethod(context: Context, pkg: String): Boolean =
+        pkg in imePackages(context) || pkg.contains("inputmethod", ignoreCase = true)
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 

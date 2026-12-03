@@ -42,6 +42,17 @@ object QuizLock {
         quizActive || restOwed(restGuard, restForced, restUntil, now)
 
     /**
+     * Whether the guard service has to run.
+     *
+     * The guard keeps the process out of the freezer. A frozen process samples nothing, so the
+     * watch counter stops and a scheduled rest never comes (seen on an Android 16 TV image: the
+     * process froze a minute after the guard was stopped, console included). The scheduled rest
+     * therefore needs the guard as much as the alarm does, with or without timed questions.
+     */
+    fun guardWanted(quizEnabled: Boolean, restScheduleEnabled: Boolean, sessionActive: Boolean): Boolean =
+        quizEnabled || restScheduleEnabled || sessionActive
+
+    /**
      * Whether this delivery is the same alarm arriving twice.
      *
      * Some firmwares hand one alarm broadcast to the app two times in the same second: the TCL test

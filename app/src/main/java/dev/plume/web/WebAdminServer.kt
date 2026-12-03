@@ -395,6 +395,15 @@ object WebAdminServer {
                         .put("thinkSeconds", prefs.thinkSeconds)
                         .put("wrongStreak", prefs.wrongStreak)
                         .put("restUntil", prefs.restUntil)
+                        // GrowQuiz: the schedule's rest, and the watch counter it hangs on. The console
+                        // shows the plan and how far into the current stretch the child is.
+                        .put("restAuto", prefs.restAuto)
+                        .put("restPlanEnabled", prefs.restScheduleEnabled)
+                        .put("restEvery", prefs.restEveryMinutes)
+                        .put("restLength", prefs.restLengthMinutes)
+                        .put("watchStreakMs", dev.plume.TvWatch.streakMs())
+                        .put("watchTodayMs", dev.plume.TvWatch.todayMs(context))
+                        .put("watchSource", dev.plume.TvWatch.source)
                         .put(
                             "restRemainingMs",
                             if (dev.plume.quiz.QuizLock.restOwed(
@@ -524,10 +533,48 @@ object WebAdminServer {
                 val minutes = JSONObject(body.ifEmpty { "{}" }).optInt("minutes", -1)
                 if (minutes !in 1..240) return reply(out, 400, "application/json; charset=utf-8", error("minutes must be in 1..240"))
                 val until = QuizPrefs(context).startForcedRest(minutes)
+                // A rest is a rest: whether the parent started it or the schedule did, the next
+                // stretch counts from zero.
+                dev.plume.TvWatch.resetStreak(context)
                 dev.plume.quiz.QuizGuardService.sync(context)
                 dev.plume.DiagLog.event("rest_forced", "$minutes min")
                 main.post { dev.plume.quiz.QuizAlarmReceiver.openQuiz(context, resting = true) }
                 reply(out, 200, "application/json; charset=utf-8", JSONObject().put("ok", true).put("restUntil", until).toString())
+            }
+
+            // The schedule: after [every] minutes of continuous watching, rest for [length] minutes.
+            // Any field left out keeps its value. Setting the plan starts the count over: the first
+            // rest comes a full period after the parents set it, not thirty seconds later.
+            path == "/api/rest/schedule" && method == "POST" -> {
+                if (!valid(cookie(headers))) return reply(out, 401, "application/json; charset=utf-8", error("not logged in"))
+                val json = JSONObject(body.ifEmpty { "{}" })
+                val every = if (json.has("every")) json.optInt("every", -1) else null
+                val length = if (json.has("length")) json.optInt("length", -1) else null
+                if (every != null && every !in dev.plume.quiz.WatchRules.EVERY_MIN..dev.plume.quiz.WatchRules.EVERY_MAX) {
+                    return reply(out, 400, "application/json; charset=utf-8", error("every must be in 5..180"))
+                }
+                if (length != null && length !in dev.plume.quiz.WatchRules.LENGTH_MIN..dev.plume.quiz.WatchRules.LENGTH_MAX) {
+                    return reply(out, 400, "application/json; charset=utf-8", error("length must be in 1..60"))
+                }
+                val prefs = QuizPrefs(context)
+                if (json.has("enabled")) prefs.restScheduleEnabled = json.optBoolean("enabled", false)
+                every?.let { prefs.restEveryMinutes = it }
+                length?.let { prefs.restLengthMinutes = it }
+                if (json.has("enabled") || every != null) dev.plume.TvWatch.resetStreak(context)
+                dev.plume.DiagLog.event(
+                    "rest_plan",
+                    if (prefs.restScheduleEnabled) "on" else "off",
+                    mapOf("every" to prefs.restEveryMinutes.toString(), "length" to prefs.restLengthMinutes.toString()),
+                )
+                dev.plume.quiz.QuizGuardService.sync(context)
+                reply(
+                    out, 200, "application/json; charset=utf-8",
+                    JSONObject().put("ok", true)
+                        .put("enabled", prefs.restScheduleEnabled)
+                        .put("every", prefs.restEveryMinutes)
+                        .put("length", prefs.restLengthMinutes)
+                        .toString(),
+                )
             }
 
             path == "/api/rest/clear" && method == "POST" -> {

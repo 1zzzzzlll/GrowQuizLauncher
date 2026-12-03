@@ -81,14 +81,18 @@ class QuizGuardService : Service() {
     }
 
     private fun build(): Notification {
+        val prefs = QuizPrefs(this)
+        // The guard also runs for the scheduled rest alone (see QuizLock.guardWanted); the
+        // standing notification then says what it is holding the process for.
+        val forRest = !prefs.enabled && prefs.restScheduleEnabled
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("答题守护中")
-            .setContentText("到点会弹出题目")
+            .setContentTitle(if (forRest) "定时休息守护中" else "答题守护中")
+            .setContentText(if (forRest) "看久会自动休息，观看时长照常统计" else "到点会弹出题目")
             .setContentIntent(open)
             .setOngoing(true) // swiping it away would take the guard with it
             .setShowWhen(false)
@@ -118,8 +122,9 @@ class QuizGuardService : Service() {
         @Volatile var uiVisible = false
 
         /**
-         * Starts the guard when the quiz is on, stops it when the parents switch the quiz off. Safe to
-         * call from anywhere and as often as wanted: a second start is a no-op for the system.
+         * Starts the guard when a question or the watch counter needs the process alive, stops it
+         * when neither does. Safe to call from anywhere and as often as wanted: a second start is a
+         * no-op for the system.
          */
         fun sync(context: Context) {
             val app = context.applicationContext
@@ -131,7 +136,10 @@ class QuizGuardService : Service() {
                 now = System.currentTimeMillis(),
                 restForced = prefs.restForced,
             )
-            if (!prefs.enabled && !session) {
+            // The scheduled rest counts watching time in this process (see TvWatch): without the
+            // guard the system freezes a background launcher, the count stops, and the rest never
+            // comes. So the guard stays on for the schedule even with timed questions switched off.
+            if (!QuizLock.guardWanted(prefs.enabled, prefs.restScheduleEnabled, session)) {
                 // Also remove an older full-screen reminder: tapping it later must not reopen a page
                 // after the parent used the home-page switch to stop the current session.
                 runningForeground = false

@@ -174,7 +174,7 @@ class HomeOverride : AccessibilityService() {
             dev.plume.quiz.AppBlock.intercept(this, pkg, wasRunning = true)
             return
         }
-        TvWatch.note(this, pkg) // watch-time tracking sees every foreground change first
+        TvWatch.noteForeground(this, pkg) // the watch counter learns who is in front
         QuizReturn.note(this, pkg) // the app a question may have to hand back when it finishes
         // The quiz has its own foreground guard. Covering a home window here as well starts a fight:
         // Home opens MainActivity, the quiz pulls itself back, and the video task ends up below both.

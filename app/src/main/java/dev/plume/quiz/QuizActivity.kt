@@ -80,6 +80,7 @@ class QuizActivity : Activity() {
     // GrowQuiz: too many wrong answers in a row mean a forced rest, so blind guessing never pays off.
     private var restLoop: Runnable? = null
     private var restSessionForced = false // parent-timed rest ends back at the video, not with a question
+    private var restSessionAuto = false // ...and the schedule's rest says why it came
 
     // GrowQuiz: while a question or a rest is up, a watchdog brings the quiz back to the front every
     // second if anything else stole it (Netflix-style remote keys, notifications, other apps).
@@ -571,6 +572,7 @@ class QuizActivity : Activity() {
         if (left <= 0L) {
             prefs.restUntil = 0L
             prefs.restForced = false
+            prefs.restAuto = false
             return 0L
         }
         return left
@@ -585,14 +587,24 @@ class QuizActivity : Activity() {
         explainToken++
         stopReading()
         restLoop?.let { ui.removeCallbacks(it) }
-        restSessionForced = QuizPrefs(this).restForced
+        val prefs = QuizPrefs(this)
+        restSessionForced = prefs.restForced
+        // GrowQuiz: the schedule's rest reads differently from a parent's: the child was not told
+        // to rest, the TV did it for their eyes. Same page, same way out.
+        restSessionAuto = prefs.restForced && prefs.restAuto
         thinkLoop?.let { ui.removeCallbacks(it) }
         answerGrid.visibility = View.GONE
         restPanel?.visibility = View.VISIBLE
         adminQr.visibility = View.GONE // the rest panel already shows a bigger QR and the address
         progressText.text = "休息一下"
-        if (QuizPrefs(this).voice && screenInteractive()) {
-            Voice.speak(if (restSessionForced) "家长安排了休息，时间到就可以继续" else "连续答错啦，休息一会再来答题")
+        if (prefs.voice && screenInteractive()) {
+            Voice.speak(
+                when {
+                    restSessionAuto -> "看得有点久啦，让眼睛休息一下，时间到就可以继续"
+                    restSessionForced -> "家长安排了休息，时间到就可以继续"
+                    else -> "连续答错啦，休息一会再来答题"
+                },
+            )
         }
         val loop = object : Runnable {
             override fun run() {
@@ -604,10 +616,10 @@ class QuizActivity : Activity() {
                     return
                 }
                 val totalSec = (left + 999) / 1000
-                questionText.text = if (restSessionForced) {
-                    "休息 ${totalSec / 60} 分 ${totalSec % 60} 秒后继续"
-                } else {
-                    "连续答错啦，休息 ${totalSec / 60} 分 ${totalSec % 60} 秒后再答题"
+                questionText.text = when {
+                    restSessionAuto -> "看得有点久，休息 ${totalSec / 60} 分 ${totalSec % 60} 秒后继续"
+                    restSessionForced -> "休息 ${totalSec / 60} 分 ${totalSec % 60} 秒后继续"
+                    else -> "连续答错啦，休息 ${totalSec / 60} 分 ${totalSec % 60} 秒后再答题"
                 }
                 feedbackText.text = if (restSessionForced) "休息期间不能看电视，休息结束自动返回" else "休息期间不能作答，休息结束自动回到答题"
                 feedbackText.setTextColor(Color.rgb(184, 199, 217))
@@ -840,6 +852,7 @@ class QuizActivity : Activity() {
             quizActive = false
             restUntil = 0L
             restForced = false
+            restAuto = false
         }
         QuizGuardService.sync(this) // a manually started session may have enabled=false: stop its guard now
         if (lockActive) {
@@ -963,7 +976,12 @@ class QuizActivity : Activity() {
     /** Back means "let me out". The answer is always the same sentence; the page stays. */
     private fun blockBack() {
         if (!explaining) {
-            feedbackText.text = if (restRemaining() > 0L) "休息结束后，答对一题才能退出" else "答对一题后才能退出"
+            val prefs = QuizPrefs(this)
+            feedbackText.text = when {
+                restRemaining() <= 0L -> "答对一题后才能退出"
+                prefs.restForced -> "休息结束后自动继续" // a parent's or the schedule's rest: it ends by itself
+                else -> "休息结束后，答对一题才能退出"
+            }
         }
         if (!backNoted) {
             backNoted = true

@@ -566,6 +566,9 @@ class MainActivity : Activity() {
         val fromBlocked = dev.plume.quiz.BlockedAppActivity.justClosed
         dev.plume.quiz.BlockedAppActivity.justClosed = false
         dev.plume.quiz.AppBlock.noteHomeShown()
+        // Our own desktop is in front: no other app is, so nothing counts as watching.
+        TvWatch.noteForeground(this, packageName)
+        TvWatch.ensureTicking()
         // GrowQuiz: this desktop is only resumed after a quiz when it is what the child sees — the
         // video task below is gone (the TV's memory manager took it during a long question). Hand
         // back the video the quiz covered; when the player did come back by itself, nothing runs.
@@ -5340,6 +5343,9 @@ class MainActivity : Activity() {
         // GrowQuiz: the last app the desktop opened is also the app a later question interrupts. On a
         // TV without the accessibility service nothing else reports it, so remember it here too.
         QuizReturn.note(this, intent.component?.packageName)
+        // The same app is what the watch counter files the time under on a TV without the
+        // accessibility service (which reports every window change by itself).
+        TvWatch.noteForeground(this, targetPkg)
         openedFrom = source?.let { WeakReference(it) }
         returnTo = focusKey(from)
     }

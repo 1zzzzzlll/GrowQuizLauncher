@@ -109,6 +109,29 @@ class QuizPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_REST_FORCED, false)
         set(value) = prefs.edit().putBoolean(KEY_REST_FORCED, value).apply()
 
+    /** The rest that is on now was started by the schedule, not by a parent; the rest page says so. */
+    var restAuto: Boolean
+        get() = prefs.getBoolean(KEY_REST_AUTO, false)
+        set(value) = prefs.edit().putBoolean(KEY_REST_AUTO, value).apply()
+
+    /**
+     * The schedule is on: after every [restEveryMinutes] of continuous watching the child rests
+     * for [restLengthMinutes], and the video comes back by itself. Off until a parent switches it on.
+     */
+    var restScheduleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_REST_SCHEDULE, false)
+        set(value) = prefs.edit().putBoolean(KEY_REST_SCHEDULE, value).apply()
+
+    /** Minutes of continuous watching between two rests, 5..180 (see [WatchRules.EVERY_MIN]). */
+    var restEveryMinutes: Int
+        get() = WatchRules.normalizeEvery(prefs.getInt(KEY_REST_EVERY, WatchRules.DEFAULT_EVERY))
+        set(value) = prefs.edit().putInt(KEY_REST_EVERY, WatchRules.normalizeEvery(value)).apply()
+
+    /** Minutes a scheduled rest lasts, 1..60. */
+    var restLengthMinutes: Int
+        get() = WatchRules.normalizeLength(prefs.getInt(KEY_REST_LENGTH, WatchRules.DEFAULT_LENGTH))
+        set(value) = prefs.edit().putInt(KEY_REST_LENGTH, WatchRules.normalizeLength(value)).apply()
+
     /** Consecutive snap (too-fast) wrong answers, used to catch blind guessing. */
     var snapWrongs: Int
         get() = prefs.getInt(KEY_SNAP_WRONGS, 0)
@@ -167,6 +190,7 @@ class QuizPrefs(context: Context) {
         prefs.edit()
             .putLong(KEY_REST_UNTIL, 0L)
             .putBoolean(KEY_REST_FORCED, false)
+            .putBoolean(KEY_REST_AUTO, false)
             .putInt(KEY_WRONG_STREAK, 0)
             .putInt(KEY_SNAP_WRONGS, 0)
             .putBoolean(KEY_VERIFY_PENDING, false)
@@ -174,12 +198,18 @@ class QuizPrefs(context: Context) {
     }
 
     /** Starts a parent-timed rest. The open session flag also lets Home restore it after a reboot. */
-    fun startForcedRest(minutes: Int, now: Long = System.currentTimeMillis()): Long {
+    fun startForcedRest(minutes: Int, now: Long = System.currentTimeMillis()): Long = beginRest(minutes, auto = false, now)
+
+    /** Starts the rest the schedule asked for; same flags as a parent's, plus the mark the rest page reads. */
+    fun startAutoRest(minutes: Int, now: Long = System.currentTimeMillis()): Long = beginRest(minutes, auto = true, now)
+
+    private fun beginRest(minutes: Int, auto: Boolean, now: Long): Long {
         require(minutes in 1..240) { "rest minutes must be in 1..240" }
         val until = now + minutes * 60_000L
         prefs.edit()
             .putLong(KEY_REST_UNTIL, until)
             .putBoolean(KEY_REST_FORCED, true)
+            .putBoolean(KEY_REST_AUTO, auto)
             .putBoolean(KEY_QUIZ_ACTIVE, true)
             .commit()
         return until
@@ -197,6 +227,7 @@ class QuizPrefs(context: Context) {
             // page and clear every lock, not only future alarms. QuizActivity notices this in its loop.
             edit.putLong(KEY_REST_UNTIL, 0L)
                 .putBoolean(KEY_REST_FORCED, false)
+                .putBoolean(KEY_REST_AUTO, false)
                 .putBoolean(KEY_QUIZ_ACTIVE, false)
                 .putInt(KEY_WRONG_STREAK, 0)
                 .putInt(KEY_SNAP_WRONGS, 0)
@@ -224,6 +255,10 @@ class QuizPrefs(context: Context) {
         private const val KEY_WRONG_STREAK = "wrong_streak"
         private const val KEY_REST_UNTIL = "rest_until"
         private const val KEY_REST_FORCED = "rest_forced"
+        private const val KEY_REST_AUTO = "rest_auto"
+        private const val KEY_REST_SCHEDULE = "rest_schedule_enabled"
+        private const val KEY_REST_EVERY = "rest_every_minutes"
+        private const val KEY_REST_LENGTH = "rest_length_minutes"
         private const val KEY_SNAP_WRONGS = "snap_wrongs"
         private const val KEY_VERIFY_PENDING = "verify_pending"
         private const val KEY_QUIZ_ACTIVE = "quiz_active"

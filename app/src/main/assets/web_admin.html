@@ -206,6 +206,7 @@
           <div class="pill"><div class="k">语音朗读</div><div id="stTts" class="v">--</div></div>
           <div class="pill"><div class="k">开机答题</div><div id="stBoot" class="v">--</div></div>
           <div class="pill"><div class="k">防蒙题休息</div><div id="stRest" class="v">--</div></div>
+          <div class="pill"><div class="k">定时休息</div><div id="stPlan" class="v">--</div></div>
           <div class="pill" id="stAppsPill" style="grid-column:1/-1;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px">
             <div><div class="k">软件运行管控</div><div id="stBlockedApps" class="v">--</div></div>
             <span class="muted" style="font-size:13px;flex:none">去管理 ›</span>
@@ -246,6 +247,27 @@
           </div>
         </div>
         <div id="restNowHint" class="muted" style="margin-top:10px;font-size:13px">休息期间不能看电视，时间到自动返回原播放页面。</div>
+      </div>
+
+      <div class="card">
+        <h3>定时休息</h3>
+        <div class="set-row" style="padding-top:0">
+          <div class="nm">看久自动休息<div class="hint">连续看满设定时长后自动进入休息，时间到自动返回视频；中途离开超过 10 分钟重新计时</div></div>
+          <div class="sw"><input id="planEnabled" type="checkbox"><i></i></div>
+        </div>
+        <div class="row">
+          <div>
+            <label for="planEvery">每观看（分钟）</label>
+            <input id="planEvery" type="number" min="5" max="180" step="1" inputmode="numeric" disabled>
+          </div>
+          <div>
+            <label for="planLength">休息（分钟）</label>
+            <input id="planLength" type="number" min="1" max="60" step="1" inputmode="numeric" disabled>
+          </div>
+        </div>
+        <div class="muted" style="font-size:12px;margin:-4px 0 8px">每观看 5–180 分钟，休息 1–60 分钟；改动即保存，保存后从零开始计时</div>
+        <div id="planHint" style="font-size:13px">--</div>
+        <div id="planMsg" class="msg"></div>
       </div>
 
       <div id="restCard" class="card rest-card hidden">
@@ -812,16 +834,39 @@
       $('stRest').textContent = s.restGuard === false && s.restForced !== true ? '防蒙题休息已关闭'
         : resting ? '休息中（剩 ' + Math.ceil(restMs / 60000) + ' 分钟）'
         : '未休息' + ((s.wrongStreak || 0) > 0 ? '（已连错 ' + s.wrongStreak + ' 题）' : '');
-      $('restNowHint').textContent = resting && s.restForced === true
-        ? '家长设置的休息正在进行，剩余约 ' + Math.ceil(restMs / 60000) + ' 分钟。'
+      $('restNowHint').textContent = resting && (s.restForced === true || s.restAuto === true)
+        ? '休息正在进行，剩余约 ' + Math.ceil(restMs / 60000) + ' 分钟。'
         : '休息期间不能看电视，时间到自动返回原播放页面。';
       // 休息警告卡：只有真的在休息才出现
       $('restCard').classList.toggle('hidden', !resting);
       $('restHint').textContent = resting
-        ? (s.restForced === true
+        ? (s.restAuto === true
+          ? '这是定时休息：连续看满 ' + (s.restEvery || 30) + ' 分钟后自动开始，点击上方按钮可提前结束并返回视频'
+          : s.restForced === true
           ? '这是家长设置的休息，点击上方按钮可提前结束并返回视频'
           : '已连续答错触发休息，点击上方按钮立即解除（连错计数同时清零）')
         : '';
+      // 定时休息：开关即生效，两个分钟数改动即保存；正在输入的框不被刷新覆盖。
+      const planOn = s.restPlanEnabled === true;
+      $('planEnabled').checked = planOn;
+      $('planEvery').disabled = !planOn;
+      $('planLength').disabled = !planOn;
+      if (document.activeElement !== $('planEvery')) $('planEvery').value = s.restEvery ?? 30;
+      if (document.activeElement !== $('planLength')) $('planLength').value = s.restLength ?? 10;
+      // fmtMinutes 的入参是分钟：已看向下取整（不虚报），距休息向上取整（避免还剩几十秒却显示 0）。
+      const streakMs = s.watchStreakMs || 0, everyMs = (s.restEvery || 30) * 60000;
+      const streakMin = Math.floor(streakMs / 60000), leftMin = Math.ceil(Math.max(0, everyMs - streakMs) / 60000);
+      const todayMin = Math.floor((s.watchTodayMs || 0) / 60000);
+      $('stPlan').textContent = !planOn ? '未开启'
+        : resting ? ('休息中（剩 ' + Math.ceil(restMs / 60000) + ' 分钟）')
+        : ('每 ' + s.restEvery + ' 分钟休 ' + s.restLength + ' · 本轮已看 ' + fmtMinutes(streakMin));
+      $('planHint').className = resting && s.restAuto === true ? 'chk-warn' : '';
+      $('planHint').textContent = !planOn
+        ? '未开启。开启后连续看满设定时长会自动休息，保护眼睛。'
+        : resting && s.restAuto === true
+          ? '定时休息进行中：休息 ' + s.restLength + ' 分钟后自动返回视频。'
+          : '本轮已看 ' + fmtMinutes(streakMin) + '，再看 ' + fmtMinutes(leftMin) +
+            '自动休息 ' + s.restLength + ' 分钟 · 今日共看 ' + fmtMinutes(todayMin);
       // 环境检测：明细与操作指引都在右上角「环境检测」弹窗里，这里只留一行汇总。
       // 判定逻辑与电视端 EnvCheck.kt 保持一致；guardMissing 的名称与 quiz/QuizLock.Need 一一对应。
       const bc = s.blockedAppCount || 0, hits = s.appBlockHits || 0;
@@ -984,6 +1029,31 @@
       } catch (e) { msg($('panelMsg'), e.message, false); }
       finally { $('restStartBtn').disabled = false; }
     };
+
+    // 定时休息：开关即生效；两个分钟数改动即保存。保存或开关后本轮观看从零重新计时。
+    $('planEnabled').onchange = async () => {
+      const want = $('planEnabled').checked;
+      try {
+        await api('/api/rest/schedule', { enabled: want });
+        msg($('planMsg'), want ? '已开启定时休息，从现在开始计时' : '已关闭定时休息', true);
+        await refresh();
+      } catch (e) {
+        $('planEnabled').checked = !want;
+        msg($('planMsg'), e.message, false);
+      }
+    };
+    const savePlan = async () => {
+      const every = Number($('planEvery').value), length = Number($('planLength').value);
+      if (!(every >= 5 && every <= 180)) return msg($('planMsg'), '每观看时长需在 5–180 分钟之间', false);
+      if (!(length >= 1 && length <= 60)) return msg($('planMsg'), '休息时长需在 1–60 分钟之间', false);
+      try {
+        await api('/api/rest/schedule', { every, length });
+        msg($('planMsg'), '已保存：每观看 ' + every + ' 分钟休息 ' + length + ' 分钟，从现在重新计时', true);
+        await refresh();
+      } catch (e) { msg($('planMsg'), e.message, false); }
+    };
+    $('planEvery').onchange = savePlan;
+    $('planLength').onchange = savePlan;
 
     $('startBtn').onclick = async () => {
       try {

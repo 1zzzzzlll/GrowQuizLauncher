@@ -33,21 +33,21 @@ class QuizWatchdog : JobService() {
         val ctx = applicationContext
         try {
             val prefs = QuizPrefs(ctx)
+            val now = System.currentTimeMillis()
+            val uptime = SystemClock.elapsedRealtime()
+            val bootAt = now - uptime
+            val due = prefs.nextTriggerAt
+            val lastSched = prefs.lastScheduleAt
+            val session = QuizLock.sessionActive(
+                quizActive = prefs.quizActive,
+                restGuard = prefs.restGuard,
+                restUntil = prefs.restUntil,
+                now = now,
+                restForced = prefs.restForced,
+            )
             if (prefs.enabled) {
-                val now = System.currentTimeMillis()
-                val uptime = SystemClock.elapsedRealtime()
-                val bootAt = now - uptime
-                val due = prefs.nextTriggerAt
-                val lastSched = prefs.lastScheduleAt
                 if (QuizLock.alarmLost(now, bootAt, due, lastSched)) {
                     val interactive = ctx.getSystemService(PowerManager::class.java)?.isInteractive ?: true
-                    val session = QuizLock.sessionActive(
-                        quizActive = prefs.quizActive,
-                        restGuard = prefs.restGuard,
-                        restUntil = prefs.restUntil,
-                        now = now,
-                        restForced = prefs.restForced,
-                    )
                     val catchUp = QuizLock.watchdogCatchUp(now, bootAt, due, lastSched, interactive, session)
                     QuizScheduler.reschedule(ctx)
                     // lateMin: how long the due time was already behind. 0 means the alarm was only
@@ -65,11 +65,18 @@ class QuizWatchdog : JobService() {
                         QuizAlarmReceiver.openQuiz(ctx)
                     }
                 }
-                // The guard is what keeps the process alive until the next question; after a reboot
-                // nothing else has started it (see QuizGuardService).
-                QuizGuardService.sync(ctx)
                 OnlineBankStore.ensureStarted(ctx)
             }
+            // The guard is what keeps the process alive until the next question, and what keeps a
+            // background launcher out of the freezer so the watch counter keeps sampling: after a
+            // reboot or a kill nothing else has started it (see QuizGuardService). A job is one of
+            // the moments the system allows that start from the background.
+            if (QuizLock.guardWanted(prefs.enabled, prefs.restScheduleEnabled, session)) {
+                QuizGuardService.sync(ctx)
+            }
+            // The process may have been started here for the first time since a kill: the watch
+            // counter samples only while the process lives, so put it back if it is not running.
+            dev.plume.TvWatch.ensureTicking()
         } catch (e: Exception) {
             DiagLog.event("alarm_restore_fail", e.message ?: e.javaClass.simpleName)
         }
