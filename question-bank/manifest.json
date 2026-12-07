@@ -1,82 +1,82 @@
 {
-  "version": "2026-fall-w12-e8bcfc2a",
-  "updatedAt": "2026-11-30T11:43:07Z",
+  "version": "2026-fall-w13-ccead8f7",
+  "updatedAt": "2026-12-07T11:40:16Z",
   "semester": "2026-2027学年第一学期（上册）",
-  "teachingWeek": 12,
+  "teachingWeek": 13,
   "totalWeeks": 18,
-  "progressPct": 67,
+  "progressPct": 72,
   "shards": [
     {
       "age": 7,
       "grade": 1,
       "url": "questions/age_7.json",
-      "count": 89,
-      "bytes": 33374,
-      "sha256": "e568d7ace033e2d56d994e76d93e95be344b6c34cb0e1e8f53e33c6cdc251c4f"
+      "count": 92,
+      "bytes": 34429,
+      "sha256": "0da2b6e8620f44dd45617d9e1b3b179ca832c2d3818edae6f51ceba6266b9dbb"
     },
     {
       "age": 8,
       "grade": 2,
       "url": "questions/age_8.json",
-      "count": 63,
-      "bytes": 23937,
-      "sha256": "38d5a7f6a25192e1b4e00083f72d2b4e442a52f737b2626a0ea4054f17a17ee1"
+      "count": 66,
+      "bytes": 25050,
+      "sha256": "6f648157a530f378267ce5d73923a6bd188192a12ae54f35f9c476ecbf79cbed"
     },
     {
       "age": 9,
       "grade": 3,
       "url": "questions/age_9.json",
-      "count": 53,
-      "bytes": 20876,
-      "sha256": "97ddc8366c977a6905829c901c7c934d4ec7893571bab33357bc84a9021d4030"
+      "count": 56,
+      "bytes": 22038,
+      "sha256": "7f956c17fdecf4ca8021aea3715e0cde45a52c21f28d2a79354df523f2df0b51"
     },
     {
       "age": 10,
       "grade": 4,
       "url": "questions/age_10.json",
-      "count": 46,
-      "bytes": 18738,
-      "sha256": "1197e12410b2aa89e44200b8042ed88a3b14ae37540cae2e21dfae616e334be3"
+      "count": 48,
+      "bytes": 19532,
+      "sha256": "7b4aca67db40ef899a2cc3344ba82f7695692a61c580927c0e05745da74c6764"
     },
     {
       "age": 11,
       "grade": 5,
       "url": "questions/age_11.json",
-      "count": 41,
-      "bytes": 16008,
-      "sha256": "bb09940aaccb588c4dd18569cccc2d93eeaf84af5bbbdb2a432d7f681f9823e0"
+      "count": 42,
+      "bytes": 16405,
+      "sha256": "c3d1f66f2f9b4df7cc0aec1304238f0aa72e4858fcba1c5b36cbb50f3aae6fa9"
     },
     {
       "age": 12,
       "grade": 6,
       "url": "questions/age_12.json",
-      "count": 27,
-      "bytes": 11449,
-      "sha256": "b05f582fb26d702f458990717949f269dfde88fdb2dd270ace496fbde9613b7e"
+      "count": 34,
+      "bytes": 14214,
+      "sha256": "957b5be6b8d75f27ca3873111db01a6d0fce349afe118b6f05f2a352890c83c2"
     },
     {
       "age": 13,
       "grade": 7,
       "url": "questions/age_13.json",
-      "count": 46,
-      "bytes": 19051,
-      "sha256": "17648620520b9a6c864808f00cde6c0b00d614923812cda403bf8384421d4c1b"
+      "count": 48,
+      "bytes": 19796,
+      "sha256": "d1fb4d74a96b946eb5cdc77d3a8622993769315b1b367b8ddddbae5852a1f6a4"
     },
     {
       "age": 14,
       "grade": 8,
       "url": "questions/age_14.json",
-      "count": 40,
-      "bytes": 16546,
-      "sha256": "0ad4075ff0130cb4787e139ba0eca3c04ae54dcd4633735b4fd27cb8184d4058"
+      "count": 41,
+      "bytes": 16927,
+      "sha256": "0cf5ca32af37c846f446d8f46f58dc9710e0f85234638491b82523df8fbb6317"
     },
     {
       "age": 15,
       "grade": 9,
       "url": "questions/age_15.json",
-      "count": 44,
-      "bytes": 19223,
-      "sha256": "faeb126563b0758c4376805eb7cb1871964db7dfb1bb45c305c871d061c075c5"
+      "count": 47,
+      "bytes": 20471,
+      "sha256": "1ac94844a39e1a0c1fd6a681354f1bc53c071dbc8c4499e034cfe7689c9f97e8"
     }
   ]
 }
