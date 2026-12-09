@@ -1050,11 +1050,15 @@ class QuizActivity : Activity() {
         // A crash has its own event, and a screen rotation is rare on a TV and counts as neither.
         if (!solved && !justFinished) {
             val now = SystemClock.elapsedRealtime()
+            // Whether a rest was still owed: the page's own watchdog died with it, and a rest with no
+            // page is the "the child got out of the rest" report (the reclaim outside the page is RestGuard).
+            val restOwed = QuizPrefs(this).restUntil > System.currentTimeMillis()
             dev.plume.DiagLog.event(
                 "quiz_abandoned",
                 "",
                 mapOf(
                     "finishing" to isFinishing.toString(),
+                    "rest" to restOwed.toString(),
                     // Seconds since the question appeared: a page that dies two seconds in never got used,
                     // which reads differently from one the child left after a minute.
                     "age" to ((now - openedAt).coerceAtLeast(0L) / 1000).toString(),

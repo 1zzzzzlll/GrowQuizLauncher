@@ -569,38 +569,41 @@ class MainActivity : Activity() {
         // Our own desktop is in front: no other app is, so nothing counts as watching.
         TvWatch.noteForeground(this, packageName)
         TvWatch.ensureTicking()
+        val quizPrefs = dev.plume.quiz.QuizPrefs(this)
+        // True while a question or a rest is open: that page owns the screen until it is answered
+        // or over, whatever else comes to the front.
+        val sessionOpen = dev.plume.quiz.QuizLock.sessionActive(
+            quizActive = quizPrefs.quizActive,
+            restGuard = quizPrefs.restGuard,
+            restUntil = quizPrefs.restUntil,
+            now = System.currentTimeMillis(),
+            restForced = quizPrefs.restForced,
+        )
         // GrowQuiz: this desktop is only resumed after a quiz when it is what the child sees — the
         // video task below is gone (the TV's memory manager took it during a long question). Hand
         // back the video the quiz covered; when the player did come back by itself, nothing runs.
-        if (fromQuiz) ui.post { QuizReturn.resume(this) }
+        if (QuizReturn.shouldHandBack(fromQuiz, sessionOpen)) ui.post { QuizReturn.resume(this) }
         // From here on, nothing was interrupted: the quiz that opens later must not hand back an app.
         QuizReturn.desktopShown(this)
         // The guard follows the visible page: while the desktop is up, the foreground-service start
         // is one the firmware answers (see QuizGuardService.sync).
         dev.plume.quiz.QuizGuardService.sync(this)
-        // GrowQuiz: with the boot quiz on, the startup admin prompt's OK button starts one question
-        // right away. The old BOOT_COMPLETED gate never fired on some TVs; anchoring the quiz to the
-        // prompt — which always shows after power-on — makes the trigger visible and reliable.
-        // Once it has been dismissed, it stays away until the next power-on: the desktop is a launcher,
-        // so it gets recreated often (memory pressure, another app stealing the screen) and an
-        // every-recreation prompt would land on the child again and again.
-        val quizPrefs = dev.plume.quiz.QuizPrefs(this)
-        if (!resumed && !fromQuiz && !fromBlocked && !promptDismissedThisBoot()) {
-            // GrowQuiz: a power cut in the middle of a question or a forced rest keeps quizActive /
-            // restUntil set. Go back to that page before anything else — the quiz lives in its own
-            // task, so the desktop below stays as it was. The rest page already shows the console
-            // address and QR, which is what the admin prompt would have reminded of.
-            if (dev.plume.quiz.QuizLock.sessionActive(
-                    quizActive = quizPrefs.quizActive,
-                    restGuard = quizPrefs.restGuard,
-                    restUntil = quizPrefs.restUntil,
-                    now = System.currentTimeMillis(),
-                    restForced = quizPrefs.restForced,
-                )) {
-                startActivity(Intent(this, dev.plume.quiz.QuizActivity::class.java))
-            } else {
-                showWebAdminPrompt(quizAfterOk = quizPrefs.bootQuiz)
-            }
+        // GrowQuiz: a power cut in the middle of a question or a forced rest keeps quizActive /
+        // restUntil set. Go back to that page before anything else — on every resume, not only the
+        // first: with the accessibility service off, a Home press lands here while a rest is still
+        // owed. The quiz lives in its own task, so the desktop below stays as it was. The rest page
+        // already shows the console address and QR, which is what the admin prompt would have
+        // reminded of.
+        if (sessionOpen) {
+            startActivity(Intent(this, dev.plume.quiz.QuizActivity::class.java))
+        } else if (!resumed && !fromQuiz && !fromBlocked && !promptDismissedThisBoot()) {
+            // GrowQuiz: with the boot quiz on, the startup admin prompt's OK button starts one question
+            // right away. The old BOOT_COMPLETED gate never fired on some TVs; anchoring the quiz to the
+            // prompt — which always shows after power-on — makes the trigger visible and reliable.
+            // Once it has been dismissed, it stays away until the next power-on: the desktop is a launcher,
+            // so it gets recreated often (memory pressure, another app stealing the screen) and an
+            // every-recreation prompt would land on the child again and again.
+            showWebAdminPrompt(quizAfterOk = quizPrefs.bootQuiz)
         }
         resumed = true
         if (currentWallpaper().startsWith("video:")) videoWallpaper.resume()

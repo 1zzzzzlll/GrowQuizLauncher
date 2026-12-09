@@ -59,4 +59,47 @@ class DiagLogTest {
         assertEquals("l3000", out.last())
         assertEquals("l1501", out.first())
     }
+
+    private fun line(ts: Long, type: String) = DiagLog.line(ts, 0L, type, "")
+
+    // Konka V812 boots with a wall clock hours behind and syncs it about half a minute in. Every
+    // line written before that carries an old timestamp and never passed the time window.
+    @Test
+    fun `everything after the last sent line is reported whatever its timestamp`() {
+        val lines = listOf(line(1L, "app_start"), line(2L, "a11y_bound"), line(1_700_000_000_000L, "quiz_open"))
+        assertEquals(
+            listOf(line(2L, "a11y_bound"), line(1_700_000_000_000L, "quiz_open")),
+            DiagLog.sinceLine(lines, lastSent = line(1L, "app_start"), sinceTs = 1_600_000_000_000L),
+        )
+    }
+
+    @Test
+    fun `nothing new means an empty list`() {
+        val lines = listOf(line(1L, "app_start"), line(2L, "a11y_bound"))
+        assertEquals(emptyList<String>(), DiagLog.sinceLine(lines, lastSent = line(2L, "a11y_bound"), sinceTs = 0L))
+    }
+
+    // The log is trimmed from the top, so the remembered line can be gone: fall back to the time window.
+    @Test
+    fun `a forgotten line falls back to the time window`() {
+        val lines = listOf(line(1_700_000_000_000L, "quiz_open"), line(1_700_000_100_000L, "quiz_done"))
+        assertEquals(
+            listOf(line(1_700_000_100_000L, "quiz_done")),
+            DiagLog.sinceLine(lines, lastSent = line(1L, "app_start"), sinceTs = 1_700_000_050_000L),
+        )
+    }
+
+    @Test
+    fun `a first report uses the time window`() {
+        val lines = listOf(line(10L, "app_start"), line(20L, "quiz_open"))
+        assertEquals(listOf(line(20L, "quiz_open")), DiagLog.sinceLine(lines, lastSent = null, sinceTs = 15L))
+    }
+
+    @Test
+    fun `only the newest lines go out when a flood built up`() {
+        val lines = (1..600).map { line(it.toLong(), "e$it") }
+        val out = DiagLog.sinceLine(lines, lastSent = null, sinceTs = 0L, limit = 500)
+        assertEquals(500, out.size)
+        assertEquals(line(600L, "e600"), out.last())
+    }
 }

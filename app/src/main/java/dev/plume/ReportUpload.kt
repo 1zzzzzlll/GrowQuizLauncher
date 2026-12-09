@@ -33,6 +33,7 @@ object ReportUpload {
     private const val PREFS = "report_upload"
     private const val KEY_LAST = "last_upload_at"
     private const val KEY_LAST_OK = "last_upload_ok"
+    private const val KEY_LAST_LINE = "last_upload_line"
     private const val KEY_ID = "device_id"
     internal const val INTERVAL_MS = 12L * 60 * 60 * 1000
     internal const val FAIL_RETRY_MS = 30L * 60 * 1000
@@ -98,7 +99,10 @@ object ReportUpload {
         val id = prefs.getString(KEY_ID, null) ?: UUID.randomUUID().toString()
             .also { prefs.edit().putString(KEY_ID, it).apply() }
         val events = JSONArray()
-        DiagLog.eventsSince(context, sentAt - INTERVAL_MS * 2).forEach { events.put(it) }
+        // The report continues after the line the last one ended with, whatever the clock said when
+        // the lines were written (see DiagLog.sinceLine).
+        val lines = DiagLog.eventsSince(context, sentAt - INTERVAL_MS * 2, prefs.getString(KEY_LAST_LINE, null))
+        lines.forEach { events.put(it) }
         val body = JSONObject()
             .put("id", id)
             .put("sentAt", sentAt)
@@ -126,6 +130,7 @@ object ReportUpload {
                 val code = conn.responseCode
                 if (code in 200..299) {
                     CrashLog.markUploaded(context)
+                    lines.lastOrNull()?.let { last -> prefs.edit().putString(KEY_LAST_LINE, last).apply() }
                     DiagLog.event("report_upload_ok", "", mapOf("events" to events.length().toString()))
                     return true
                 } else {

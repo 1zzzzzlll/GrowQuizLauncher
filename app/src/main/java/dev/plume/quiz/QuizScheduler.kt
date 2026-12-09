@@ -9,6 +9,9 @@ import dev.plume.MainActivity
 
 /** Exact wall-clock scheduling. setAlarmClock also permits the visible alarm to launch its UI. */
 object QuizScheduler {
+    /** Whether this process already reported that the exact-alarm permission is missing. */
+    @Volatile private var denialNoted = false
+
     fun ensureScheduled(context: Context) {
         val prefs = QuizPrefs(context)
         if (!prefs.enabled || prefs.nextTriggerAt <= System.currentTimeMillis() + 5_000L) {
@@ -38,10 +41,15 @@ object QuizScheduler {
             // Fallback to an inexact alarm when the exact-alarm permission is unavailable. Android 14
             // denies it to a fresh install until the parents allow "alarms and reminders", so the
             // event carries the level: a denial on 34 is the platform default, not a broken firmware.
-            dev.plume.DiagLog.event(
-                "exact_alarm_denied", "fallback=inexact",
-                mapOf("sdk" to Build.VERSION.SDK_INT.toString()),
-            )
+            // Reported once per process: every alarm reschedules through here, and one set wrote the
+            // same line 46 times into a single report.
+            if (!denialNoted) {
+                denialNoted = true
+                dev.plume.DiagLog.event(
+                    "exact_alarm_denied", "fallback=inexact",
+                    mapOf("sdk" to Build.VERSION.SDK_INT.toString()),
+                )
+            }
             alarm.set(AlarmManager.RTC_WAKEUP, triggerAt, op)
         }
         prefs.nextTriggerAt = triggerAt

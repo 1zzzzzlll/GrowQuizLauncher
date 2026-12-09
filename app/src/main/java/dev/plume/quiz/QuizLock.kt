@@ -37,6 +37,17 @@ object QuizLock {
     fun restOwed(restGuard: Boolean, restForced: Boolean, restUntil: Long, now: Long): Boolean =
         (restGuard || restForced) && restUntil > now
 
+    /**
+     * Whether a rest that is still owed has lost its page.
+     *
+     * The rest used to be kept up by the page alone: a watchdog inside QuizActivity brought it back
+     * when something covered it. A Konka V812 was rebooted 77 s into a scheduled rest; the page came
+     * back after the boot, was closed from outside 83 s later with eight minutes still owed, and
+     * nothing opened it again for five hours. So the rest is checked from outside the page as well.
+     */
+    fun restPageMissing(restOwed: Boolean, pageForeground: Boolean, screenInteractive: Boolean, reminderUp: Boolean): Boolean =
+        restOwed && !pageForeground && screenInteractive && !reminderUp
+
     /** An open question or an active rest owns Home. Disabling the quiz clears quizActive in QuizPrefs. */
     fun sessionActive(quizActive: Boolean, restGuard: Boolean, restUntil: Long, now: Long, restForced: Boolean = false): Boolean =
         quizActive || restOwed(restGuard, restForced, restUntil, now)

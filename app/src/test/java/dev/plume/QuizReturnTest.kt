@@ -65,6 +65,14 @@ class QuizReturnTest {
     }
 
     @Test
+    fun `the video goes back after a finished quiz but never over a newer question or rest`() {
+        assertTrue(QuizReturn.shouldHandBack(fromQuiz = true, sessionOpen = false))
+        // The "just finished" mark outlives the desktop's next resume when a rest opens first.
+        assertFalse(QuizReturn.shouldHandBack(fromQuiz = true, sessionOpen = true))
+        assertFalse(QuizReturn.shouldHandBack(fromQuiz = false, sessionOpen = false))
+    }
+
+    @Test
     fun `ime, tv settings, ad overlays, launchers, and non-launchables never overwrite real players`() {
         val self = "dev.plume.growquiz"
         val imes = setOf("com.baidu.input_tv")

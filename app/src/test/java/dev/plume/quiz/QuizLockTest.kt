@@ -290,4 +290,34 @@ class QuizLockTest {
     fun `an open session keeps the guard whatever the switches say`() {
         assertTrue(QuizLock.guardWanted(quizEnabled = false, restScheduleEnabled = false, sessionActive = true))
     }
+
+    // ---- restPageMissing: the rest page is gone while the rest is still owed ----
+
+    // Konka V812, 2026-12-07: a scheduled rest opened, the TV was rebooted, and 83 s after the boot
+    // the page was finished from outside with 8 minutes of rest still owed. Nothing opened it again.
+    @Test
+    fun `an owed rest whose page is gone gets it back`() {
+        assertTrue(QuizLock.restPageMissing(restOwed = true, pageForeground = false, screenInteractive = true, reminderUp = false))
+    }
+
+    @Test
+    fun `no rest owed means nothing to put back`() {
+        assertFalse(QuizLock.restPageMissing(restOwed = false, pageForeground = false, screenInteractive = true, reminderUp = false))
+    }
+
+    @Test
+    fun `a rest page already in front is left alone`() {
+        assertFalse(QuizLock.restPageMissing(restOwed = true, pageForeground = true, screenInteractive = true, reminderUp = false))
+    }
+
+    @Test
+    fun `a dark screen is left alone during a rest`() {
+        assertFalse(QuizLock.restPageMissing(restOwed = true, pageForeground = false, screenInteractive = false, reminderUp = false))
+    }
+
+    // The blocked-app reminder brings the question or the rest back itself when it closes.
+    @Test
+    fun `the blocked-app reminder is not fought`() {
+        assertFalse(QuizLock.restPageMissing(restOwed = true, pageForeground = false, screenInteractive = true, reminderUp = true))
+    }
 }

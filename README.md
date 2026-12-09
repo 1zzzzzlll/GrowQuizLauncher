@@ -6,7 +6,7 @@
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-100%25-7f52ff">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.22.3-brightgreen">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.23.1-brightgreen">
   <img alt="Questions" src="https://img.shields.io/badge/%E9%A2%98%E5%BA%93-33000%20%E9%81%93-f2c14e">
   <img alt="Offline" src="https://img.shields.io/badge/%E8%BF%90%E8%A1%8C-%E7%A6%BB%E7%BA%BF%E6%97%A0%E9%9C%80%E7%99%BB%E5%BD%95-lightgrey">
 </p>
@@ -42,7 +42,7 @@
 | 🌐 | **在线教材进度题库** | 仓库独立 `question-bank/` 目录维护 1–9 年级（7–15 岁）教材同步题，自动抓取教材目录并按学期教学周逐步解锁；服务器每 3 小时同步，软件运行期间在后台随机拉取增量热更新 |
 | 🔊 | **语音朗读题目** | 只对 10 岁及以下的题目朗读，11 岁起自己看屏幕。默认优先使用 24 kHz 云端神经语音并缓存在本地，断网时自动回退内置离线语音包或电视自带引擎；符号、拼音、量词「两」、分数、单位都会转成自然读法，单字/数字/字母短选项不朗读以防送答案 |
 | ⏳ | **答题先思考** | 出题后数秒内选项不生效，屏幕显示倒计时，杜绝秒选乱点；默认 5 秒，管理台可调 0–60 秒 |
-| 😮‍💨 | **连续答错与家长定时休息** | 连错 3 题休息 10 分钟，之后每多错一题多休息 10 分钟；管理台也可选择 5–120 分钟立即强制休息（接口支持 1–240 分钟），时间到返回原视频；可提前解除 |
+| 😮‍💨 | **连续答错与家长定时休息** | 连错 3 题休息 10 分钟，之后每多错一题多休息 10 分钟；管理台也可选择 5–120 分钟立即强制休息（接口支持 1–240 分钟），时间到返回原视频；可提前解除；休息没结束时休息页被关掉（重启电视、被系统或桌面清理）会自动重新打开 |
 | ⏸ | **定时休息（看久自动休息）** | 管理控制台设置每观看 5–180 分钟、休息 1–60 分钟；连续看满时长后电视自动进入全屏休息页并暂停视频，休息结束自动返回原视频；中途离开超过 10 分钟重新计时，家长可随时在管理台提前解除 |
 | 🕵️ | **蒙题验证** | 快速连错后又快速答对，追加一道验证题；验证答错按连错 3 题处理，立即休息 |
 | 🔁 | **切走后自动弹回** | 答题时切到别的应用（含遥控器上的一键直达键），一秒内自动回到题目，默认开启；控制台可开关，并显示它是否真的拦截过、最近一次是什么时候 |
@@ -385,7 +385,7 @@ adb shell cmd package query-services -a android.intent.action.TTS_SERVICE   # �
 | 模块 | 位置 | 职责 |
 |---|---|---|
 | 定时调度 | `quiz/QuizScheduler.kt` | 用 `AlarmManager.setAlarmClock()` 排定下一次触发；Android 12+ 无精确闹钟权限时降级为 `set()` |
-| 答题保障 | `quiz/QuizLock.kt` + `quiz/QuizReady.kt` + `quiz/QuizGuardService.kt` + `quiz/QuizWatchdog.kt` | `QuizGuardService` 是前台服务，让进程活到下一个答题时间，设置里关掉定时开关即停；每次启动请求都要回答一次（重新调用 `startForeground`），避免留下系统超时并结束整个应用；启动方式由 `QuizLock.guardStart` 决定：页面可见时用普通启动（不设超时），TCL 在页面不可见时不发请求（该固件不应答后台的前台请求，20 秒后杀掉整个应用），其他品牌保持后台前台启动；`QuizWatchdog` 是持久化 JobScheduler 任务，由系统在开机时自行恢复（不依赖 `BOOT_COMPLETED`），每 15 分钟核对答题时间是否丢失；闹钟另发全屏提醒通知，系统拦下后台打开时仍能弹到屏幕；`QuizLock` 规定答题/休息是否占用主屏幕键、何时取回答题页、重试间隔与「答题时间是否丢失」的判定（纯 JVM，有单测）；`QuizReady` 读出还缺哪几项授权，设置页与管理台共用 |
+| 答题保障 | `quiz/QuizLock.kt` + `quiz/QuizReady.kt` + `quiz/QuizGuardService.kt` + `quiz/QuizWatchdog.kt` + `quiz/RestGuard.kt` | `QuizGuardService` 是前台服务，让进程活到下一个答题时间，设置里关掉定时开关即停；每次启动请求都要回答一次（重新调用 `startForeground`），避免留下系统超时并结束整个应用；启动方式由 `QuizLock.guardStart` 决定：页面可见时用普通启动（不设超时），TCL 在页面不可见时不发请求（该固件不应答后台的前台请求，20 秒后杀掉整个应用），其他品牌保持后台前台启动；`QuizWatchdog` 是持久化 JobScheduler 任务，由系统在开机时自行恢复（不依赖 `BOOT_COMPLETED`），每 15 分钟核对答题时间是否丢失；`RestGuard` 在服务运行期间、每次观看采样和看门狗任务里检查「休息没结束但休息页不在屏幕上」，成立就重新打开休息页（答题页自己的看护随页面一起结束，外部关掉页面后原先无人补开）；先等 2 秒让页面自己的看护先试，之后 5 秒起逐次加倍、最长 60 秒一次（节拍在 `RestReclaim`，纯 JVM，有单测）；闹钟另发全屏提醒通知，系统拦下后台打开时仍能弹到屏幕；`QuizLock` 规定答题/休息是否占用主屏幕键、何时取回答题页、重试间隔与「答题时间是否丢失」的判定（纯 JVM，有单测）；`QuizReady` 读出还缺哪几项授权，设置页与管理台共用 |
 | 开机恢复 | `quiz/BootReceiver.kt` | 监听开机广播，读取上次排定时间并重新调度；TCL 等不投递开机广播的固件由无障碍服务绑定时补上（含恢复未完成的答题/休息、接管厂商桌面） |
 | 答题界面 | `quiz/QuizActivity.kt` | 全屏、遥控器优先；可配置思考期；错误答案换题，正确答案 1.3 秒后返回；连错触发全屏休息；每秒看护前台防跳过（取回间隔逐次延长）；禁止分屏；打开时请求音频焦点并发送明确的暂停键，完成后恢复播放；右下角常驻管理台二维码（不获取焦点、不压住选项，休息屏隐藏）；有 Device Owner 时 `startLockTask()` |
 | 答题后返回 | `QuizReturn.kt` | 答题页打开时记下当时的播放应用（无障碍窗口事件；桌面启动应用时也记一次，供没有无障碍的电视兜底）；答题结束若露出的是桌面（播放器已被系统回收），桌面用原启动 Intent 把应用带回原任务，不用从头播放；纯判定逻辑有单测 |

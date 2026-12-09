@@ -49,15 +49,29 @@ object DiagLog {
         }
     }
 
-    /** The newest [limit] event lines with a timestamp after [sinceTs], oldest first. */
-    fun eventsSince(context: Context, sinceTs: Long, limit: Int = 500): List<String> {
+    /** The newest [limit] event lines that were not sent yet, oldest first. */
+    fun eventsSince(context: Context, sinceTs: Long, lastSent: String? = null, limit: Int = 500): List<String> {
         val f = File(context.filesDir, FILE)
         if (!f.isFile) return emptyList()
         return try {
-            f.readLines().filter { tsOf(it) > sinceTs }.takeLast(limit)
+            sinceLine(f.readLines(), lastSent, sinceTs, limit)
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    /**
+     * The lines after the one a report ended with. Some TVs boot with a wall clock hours behind and
+     * set it about half a minute in: every line written before that carries an old timestamp, so a
+     * time window drops exactly the lines that say how the boot went. Only when the remembered line
+     * is gone (the log was trimmed) does the time window decide.
+     */
+    fun sinceLine(lines: List<String>, lastSent: String?, sinceTs: Long, limit: Int = 500): List<String> {
+        if (lastSent != null) {
+            val at = lines.lastIndexOf(lastSent)
+            if (at >= 0) return lines.subList(at + 1, lines.size).takeLast(limit)
+        }
+        return lines.filter { tsOf(it) > sinceTs }.takeLast(limit)
     }
 
     /** One JSONL line. Field order is fixed: ts first, so [tsOf] can read it without a parser. */

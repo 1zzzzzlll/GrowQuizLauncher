@@ -74,6 +74,8 @@ class QuizWatchdog : JobService() {
             if (QuizLock.guardWanted(prefs.enabled, prefs.restScheduleEnabled, session)) {
                 QuizGuardService.sync(ctx)
             }
+            // A rest that was owed when the process died still is: the page has to come back.
+            RestGuard.check(ctx, "job")
             // The process may have been started here for the first time since a kill: the watch
             // counter samples only while the process lives, so put it back if it is not running.
             dev.plume.TvWatch.ensureTicking()

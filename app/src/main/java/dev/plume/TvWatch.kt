@@ -178,6 +178,8 @@ object TvWatch {
         if (streak != before) stateDirty = true
         maybePersist(context, now)
         maybeRest(context, now)
+        // The rest the schedule just opened, or a parent's: its page must still be up.
+        dev.plume.quiz.RestGuard.check(context, "watch")
         return true
     }
 

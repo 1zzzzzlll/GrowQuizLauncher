@@ -212,6 +212,14 @@ object QuizReturn {
         DiagLog.event("quiz_return", pkg, mapOf("ok" to if (ok) "1" else "0"))
     }
 
+    /**
+     * Pure-JVM rule: whether the desktop hands the video back. "The quiz just finished" stays true
+     * until the desktop next resumes, and a newer question or rest may have opened in between. The
+     * video must not then be started over that page: a Huawei screen showed the player on top of a
+     * rest that still had minutes to go.
+     */
+    fun shouldHandBack(fromQuiz: Boolean, sessionOpen: Boolean): Boolean = fromQuiz && !sessionOpen
+
     private fun launchIntent(context: Context, pkg: String): Intent? =
         context.packageManager.getLeanbackLaunchIntentForPackage(pkg)
             ?: context.packageManager.getLaunchIntentForPackage(pkg)

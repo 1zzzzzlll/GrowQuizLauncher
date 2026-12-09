@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import dev.plume.DiagLog
 import dev.plume.MainActivity
 import dev.plume.Vendor
@@ -23,17 +25,29 @@ import dev.plume.Vendor
  *
  * It does no work of its own: the alarm does the scheduling and [QuizActivity] does the locking.
  * This only makes sure there is a process for them to run in — the difference between a question
- * that appears and a `quiz_popup_blocked` in the report.
+ * that appears and a `quiz_popup_blocked` in the report. The one thing it watches itself is a rest
+ * whose page was closed while the rest is still owed (see [RestGuard]).
  */
 class QuizGuardService : Service() {
 
     private var started = false
+
+    // GrowQuiz: a rest that is still owed must have its page, whoever closed it. The service lives
+    // as long as a question or a rest needs the process, so it is the one that keeps looking.
+    private val handler = Handler(Looper.getMainLooper())
+    private val restCheck: Runnable = object : Runnable {
+        override fun run() {
+            RestGuard.check(this@QuizGuardService, "guard")
+            handler.postDelayed(this, REST_POLL_MS)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureForeground()
+        handler.postDelayed(restCheck, REST_POLL_MS)
     }
 
     /**
@@ -100,6 +114,7 @@ class QuizGuardService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(restCheck)
         runningForeground = false
         super.onDestroy()
     }
@@ -107,6 +122,9 @@ class QuizGuardService : Service() {
     companion object {
         private const val CHANNEL = "quiz_guard"
         private const val NOTIFICATION_ID = 7
+
+        /** How often the service looks for a rest whose page is gone (see [RestGuard]). */
+        private const val REST_POLL_MS = 3_000L
 
         /**
          * True while this process holds the guard. A start request is only made when it is false:
