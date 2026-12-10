@@ -14,6 +14,10 @@ Write every entry in ASD-STE100 Simplified Technical English:
 
 Put changes that are not released under `## Unreleased`. Rename that heading to the version number when you release.
 
+## 1.23.3
+
+- **自动更新改为直接读取 GitHub Releases。** 以前新版本要等同步服务器拉回更新目录，最多晚 3 小时；现在应用直接向 GitHub 查询最新版本并下载安装包。网络无法访问 GitHub 时，自动依次改用内置的国内加速站下载；安装前仍由系统校验签名，加速站无法替换成别的安装包。
+
 ## 1.23.2
 
 - **应用更新或重启后，管理台不再退出登录。** 以前登录状态只存在内存里，应用一更新、进程一重启就要在手机上重新输密码；现在登录状态保存到本机，24 小时内更新或重启后照常使用。

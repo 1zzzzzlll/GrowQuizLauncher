@@ -9,9 +9,9 @@
   2. 从 CHANGELOG.md 提取该版本小节作为发版说明
   3. gh release create 上传 APK 资产
 
-发布后无需再手动传服务器：更新服务器上的同步脚本（growquiz-sync.timer，每 3 小时）会自动
-把 release 的 APK 与发版说明同步到 `secrets.properties` 里 `updateBase` 指向的目录，TV 端
-即可检测到新版本并下载安装。
+发布后无需其他操作：新版本应用直接从 GitHub Releases 读取最新版本并下载 APK（网络无法访问
+GitHub 时自动改用内置的国内加速站）；mylinux 上的 growquiz-sync.timer 继续每 3 小时把
+release 同步到更新目录——旧版本应用（v1.23.2 及以前）仍从那里检查更新，两条链路都要保留。
 
 发版前记得:
   - app/build.gradle.kts 的 versionName/versionCode 与文件名一致且高于已装版本；

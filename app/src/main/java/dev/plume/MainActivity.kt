@@ -5717,12 +5717,12 @@ class MainActivity : Activity() {
         })
     }
 
-    // ---------- updates (from this fork's own server) ----------
+    // ---------- updates (from this project's GitHub releases) ----------
     // Checked once a day from the home screen; a new version is announced once, then waits in settings.
-    // The server is the nginx directory behind the update host set in secrets.properties (see tools/publish_update.py):
-    // latest.json tells the version and the APK file name of the newest release. Never the upstream Plume GitHub,
-    // or an update would replace GrowQuiz with Plume. The APK goes to a file in the cache, then into an install
-    // session. TVs without the confirm box open that file in their own installer (see ApkProvider). The file is
+    // The release is read directly from GitHub (see UpdateSource); networks that cannot reach github.com
+    // get a short built-in list of accelerators instead. Never the upstream Plume GitHub, or an update would
+    // replace GrowQuiz with Plume. The APK goes to a file in the cache, then into an install session.
+    // TVs without the confirm box open that file in their own installer (see ApkProvider). The file is
     // deleted when an update fails or is cancelled, and by the new version when it starts (see Updated).
 
     @Volatile private var checking = false
@@ -5734,7 +5734,6 @@ class MainActivity : Activity() {
     private fun availableUpdate() = prefs.getString("upd_ver", null)?.takeIf { newerVersion(it, myVersion()) }
 
     private fun checkUpdate(force: Boolean) {
-        if (UPDATE_BASE.isBlank()) return // built without secrets.properties: there is no server to ask
         if (checking || !force && System.currentTimeMillis() - prefs.getLong("upd_time", 0) < 24 * 3600_000L) return
         if (!force) {
             val cm = getSystemService(ConnectivityManager::class.java)
@@ -5744,15 +5743,15 @@ class MainActivity : Activity() {
         checking = true
         if (force) renderUpdatePages()
         io.execute {
-            var file = ""
             var latest: String? = null
+            var url = ""
             var lastErr: Exception? = null
             val maxAttempts = if (force) 1 else 2
             for (attempt in 0 until maxAttempts) {
                 try {
-                    val meta = getJson("$UPDATE_BASE/latest.json")
-                    file = meta.optString("apk", "")
-                    latest = meta.getString("version").removePrefix("v")
+                    val found = dev.plume.UpdateSource.fetchLatest()
+                    latest = found.version
+                    url = found.url
                     lastErr = null
                     break
                 } catch (e: Exception) {
@@ -5770,7 +5769,7 @@ class MainActivity : Activity() {
             }
             if (latest != null) prefs.edit()
                 .putString("upd_ver", latest)
-                .putString("upd_apk", file)
+                .putString("upd_apk", url)
                 .putLong("upd_time", System.currentTimeMillis()).apply()
             ui.post {
                 if (isDestroyed) return@post
@@ -5864,11 +5863,14 @@ class MainActivity : Activity() {
         io.execute {
             val ok = try {
                 apk.delete()
-                // The file name the last check wrote; a missing one falls back to the version-based name.
-                val remote = prefs.getString("upd_apk", null)?.takeIf { it.isNotEmpty() } ?: "GrowQuiz-v$ver.apk"
-                openStream("$UPDATE_BASE/$remote").use { input ->
-                    apk.outputStream().use { input.copyTo(it) }
-                }
+                // The URL the last check recorded. A version old enough to have stored a bare file
+                // name gets the release's standard URL built from the version instead.
+                val recorded = prefs.getString("upd_apk", null)
+                val url = recorded?.takeIf { it.startsWith("https://") } ?: dev.plume.UpdateSource.releaseUrl(ver)
+                // Direct GitHub first, then the built-in accelerators; the install signature check
+                // still guards against a mirror serving something other than our APK.
+                val via = dev.plume.UpdateSource.download(url, apk)
+                DiagLog.event("update_src", via)
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 params.setAppPackageName(packageName)
                 // Android 12+ can skip the confirm box when we're the app's installer; otherwise Android asks.
@@ -6794,9 +6796,6 @@ class MainActivity : Activity() {
         )
         const val CHOSEN = "✓"
         const val REPO = "aradhyas8/Plume_Launcher"
-        /** This fork's own update server: Caddy → nginx static directory; latest.json names the version and APK.
-         *  Comes from secrets.properties (git-ignored); empty in a fresh clone, and the check is then skipped. */
-        val UPDATE_BASE = BuildConfig.UPDATE_BASE
         /** The project's own repository, shown and linked on the About page. */
         const val GITHUB_URL = "https://github.com/1zzzzzlll/GrowQuizLauncher"
         /** The users' QQ group invite, on the About page; a TV can only copy or QR it, phones join from there. */

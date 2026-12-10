@@ -6,7 +6,7 @@
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-100%25-7f52ff">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.23.2-brightgreen">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.23.3-brightgreen">
   <img alt="Questions" src="https://img.shields.io/badge/%E9%A2%98%E5%BA%93-33000%20%E9%81%93-f2c14e">
   <img alt="Offline" src="https://img.shields.io/badge/%E8%BF%90%E8%A1%8C-%E7%A6%BB%E7%BA%BF%E6%97%A0%E9%9C%80%E7%99%BB%E5%BD%95-lightgrey">
 </p>
@@ -57,7 +57,7 @@
 | 🔑 | **设置密码保护** | 设置管理密码后，电视上的 Wi-Fi、系统设置和桌面设置入口也需输入密码 |
 | 🚪 | **退出宝贝成长桌面** | 电视「设置 → 主屏幕键 & 遥控器 → 退出宝贝成长桌面」确认后，交还主屏幕键并回到电视自带桌面；控制台「设置 → 桌面接管」是同一个开关，可直接退出或重新接管。退出只交还桌面，到点弹题仍按「定时开关」执行 |
 | 📱 | **手机当管理台** | 电视内置一个局域网网页控制台（默认 `:8081`）。首页可快速开关答题、选择时长立即休息；设置页可改年龄、间隔、管题库、立即出题 |
-| ⬆️ | **自动更新** | 每天自动检查一次新版本并静默下载安装；更新服务器每 3 小时从 GitHub Releases 同步最新发版 |
+| ⬆️ | **自动更新** | 每天自动检查一次新版本并静默下载安装；直接读取 GitHub Releases 的最新版本，网络无法访问 GitHub 时自动切换内置的国内加速站下载 |
 | ♻️ | **开机自动恢复** | 重启电视后自动重新排定下一次问答，不必手动打开应用；答题或强制休息中途断电，开机后自动回到对应界面 |
 | 🖥 | **完整桌面功能** | 应用行、继续观看、HDMI 信号源、壁纸/屏保、遥控器按键自定义等上游能力全部保留；长按整理应用、长按添加到桌面在手机/平板触摸和遥控器上都能用，PIN 页在触摸设备上显示数字键盘 |
 
@@ -396,7 +396,7 @@ adb shell cmd package query-services -a android.intent.action.TTS_SERVICE   # �
 | 题目生成 | `tools/generate_questions.py` | 确定性生成 + 校验题库（数值干扰项自动去重、答案唯一） |
 | 答题记录与自定义题 | `quiz/QuestionBank.kt` + `quiz/OnlineBank.kt` + `quiz/OnlineBankStore.kt` | 记录每题答对次数（满 3 次自动禁用），后台随机拉取在线教材进度分片并与离线题库、家长自定义题合并 |
 | 局域网管理台 | `web/WebAdminServer.kt` | 纯 JDK `ServerSocket` 单页服务：设置、题库维护、批量导入（`/import` 独立页）、改密码、TTS 测试；SHA-256 加盐口令、24 小时会话 Cookie，无第三方依赖 |
-| 自动更新 | `ApkProvider.kt` + 更新服务器 | 每天检查一次自有更新服务器；服务器每 3 小时从 GitHub Releases 同步最新发版 |
+| 自动更新 | `ApkProvider.kt` + `UpdateSource.kt` | 每天检查一次 GitHub Releases（API → releases.atom → 内置加速站依次尝试，`UpdateSource` 为纯 JVM 规则，有单测）；下载同样先直连 github.com，失败自动逐个走加速站；安装前由系统按签名校验，镜像无法替换成别的包 |
 | 兼容诊断 | `DiagLog.kt` + `DeviceProbe.kt` + `DeviceForm.kt` + `ReportUpload.kt` + `Vendor.kt` + `quiz/PopupAudit.kt` | 崩溃/开机/答题弹出/前台保持/无障碍绑定/语音/更新等关键事件记为 JSONL；每天随设备探针快照匿名上报一次，用于按品牌适配；`Vendor` 在运行时识别品牌，品牌专属修复只在对应设备上运行；`DeviceForm` 区分电视/手机/平板（同一安装包也用于手机与平板；电视硬件、leanback、系统电视界面模式三者任一即记为电视；形态不明时记为未知，不按手机处理；纯 JVM，有单测）；`PopupAudit` 用「上次闹钟时间 vs 上次答题页打开时间」的比对发现被系统静默吞掉的答题弹窗（纯 JVM，有单测）；`HomeWatch.isPlatformStubHome` 把「系统设置」里的开机占位桌面排除在桌面候选与接管范围之外（纯 JVM，有单测）；`SettingsApps` 汇总本机设置应用线索（应答设置 intent 的包 + 名字带 settings 的已装包），为无系统设置页机型的厂商跳转收集证据（纯 JVM，有单测） |
 | 语音 | `voice/Voice.kt` + `voice/EmbeddedTts.kt` + `voice/PackStore.kt` + `voice/VoicePack.kt` + `quiz/QuizVoice.kt` + `quiz/SpeechText.kt` + `quiz/TtsProbe.kt` + `quiz/TtsDiagnosis.kt` | `Voice` 是唯一入口：内置语音优先，电视自带引擎兜底；`EmbeddedTts` 用 sherpa-onnx 在本进程合成并播放（模型从服务器下发，句子结果按 PCM 缓存）；`PackStore` 负责断点续传、SHA-256 校验与原子替换；`VoicePack` 是纯 JVM 的文件/URL/摘要规则（有单测）；`QuizVoice` 仍是系统引擎那一层，桌面启动即预热；`SpeechText` 把题目改写成可朗读的中文（纯 JVM，有单测）；`TtsProbe` 供管理台检测；`TtsDiagnosis` 把「没装引擎」与「引擎启动失败」分成两种上报事件（纯 JVM，有单测）。设计取舍见 [docs/VOICE.md](docs/VOICE.md) |
 | 桌面本体 | `dev.plume.*` | 上游 Plume 的桌面、壁纸、屏保、按键重映射等 |
