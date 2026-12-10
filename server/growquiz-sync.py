@@ -41,6 +41,10 @@ RAW_BANK_BASE = f"https://raw.githubusercontent.com/{REPO}/main/question-bank"
 TZ_CN = timezone(timedelta(hours=8))
 TOTAL_WEEKS = 18
 
+# 国内加速站：镜像 GitHub Release 下载，与 App 端（UpdateSource.kt）同一清单。
+# 直连约 10 KB/s 且经常在下到一半时被断开；加速站是旧版用户还能拿到更新的兜底。
+MIRRORS = ("https://ghfast.top/", "https://gh-proxy.com/", "https://github.moeyy.xyz/")
+
 
 def fetch(url: str, accept: str = "*/*", dest=None, timeout: int = 30) -> bytes:
     last_err: Exception | None = None
@@ -66,6 +70,45 @@ def fetch(url: str, accept: str = "*/*", dest=None, timeout: int = 30) -> bytes:
                 time.sleep(1.5 * (attempt + 1))
     assert last_err is not None
     raise last_err
+
+
+def download_asset(asset: dict, tmp: Path) -> None:
+    """把 release 的 APK 下载到 tmp，支持断点续传与加速站轮换。
+
+    直连 GitHub 不足以在一条连接里传完 20 MB，连接会中途被掐断。每轮按「直链 → 各加速站」
+    尝试，已写入的部分保留，下一条路由用 Range 头接着传；最终仍按 GitHub 报告的字节数校验。
+    失败时留下 .part 文件，下一次定时同步从断点继续。
+    """
+    expected = int(asset["size"])
+    base = asset.get("browser_download_url") or asset["url"]
+    urls = [base] + [m + base for m in MIRRORS]
+    last_err: Exception | None = None
+    for _ in range(3):
+        for url in urls:
+            have = tmp.stat().st_size if tmp.is_file() else 0
+            if have == expected:
+                return
+            if have > expected:
+                tmp.unlink(missing_ok=True)
+                have = 0
+            headers = {"User-Agent": "growquiz-sync/2.2", "Accept": "application/octet-stream"}
+            if have:
+                headers["Range"] = f"bytes={have}-"
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    appending = have > 0 and r.status == 206
+                    with open(tmp, "ab" if appending else "wb") as f:
+                        while True:
+                            chunk = r.read1(1 << 20)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+            except Exception as exc:
+                last_err = exc
+        time.sleep(3)
+    have = tmp.stat().st_size if tmp.is_file() else 0
+    raise RuntimeError(f"下载不完整: {asset['name']} ({have}/{expected})，最后错误: {last_err}")
 
 
 def atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -217,16 +260,10 @@ def sync_release() -> None:
     current = json.loads(latest_path.read_text(encoding="utf-8")) if latest_path.is_file() else {}
     target = DEST / asset["name"]
     if not (current.get("version") == version and target.is_file() and target.stat().st_size == asset["size"]):
-        tmp = DEST / f"{asset['name']}.{os.getpid()}.part"
-        try:
-            with open(tmp, "wb") as f:
-                fetch(asset["url"], "application/octet-stream", dest=f, timeout=300)
-            if tmp.stat().st_size != asset["size"]:
-                raise RuntimeError(f"下载不完整: {asset['name']}")
-            tmp.replace(target)
-        except Exception:
-            tmp.unlink(missing_ok=True)
-            raise
+        # .part 按资产名保留：被掐断的进度下一次定时同步接着用，不必从头再下 20 MB
+        tmp = DEST / f"{asset['name']}.part"
+        download_asset(asset, tmp)
+        tmp.replace(target)
         print(f"已下载 {asset['name']}")
     notes = rel.get("body") or ""
     atomic_write_bytes(DEST / "release_notes.md", notes.encode("utf-8"))
