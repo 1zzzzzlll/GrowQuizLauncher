@@ -33,6 +33,7 @@ object WebAdminServer {
     private const val PREFS = "web_admin"
     private const val KEY_HASH = "password_hash"
     private const val KEY_SALT = "password_salt"
+    private const val KEY_SESSIONS = "sessions"
     private const val COOKIE = "session"
     private const val SESSION_MS = 24L * 60 * 60 * 1000
     private const val MIN_PASSWORD = 6
@@ -50,9 +51,14 @@ object WebAdminServer {
     /** A client that connects and then says nothing costs at most this long. */
     private const val READ_TIMEOUT_MS = 15_000
 
+    // Logins live on disk as well as in memory: an app update or a background restart kills the
+    // process, and before this the phone's still-valid 24-hour cookie pointed at a session nobody
+    // knew any more — the console said "not logged in" right after every update.
     private val sessions = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val random = SecureRandom()
     private val main = Handler(Looper.getMainLooper())
+
+    @Volatile private var app: Context? = null
 
     /**
      * One worker per connection and a hard deadline for each.
@@ -94,6 +100,8 @@ object WebAdminServer {
         }
         if (server == null) return
         running = true
+        this.app = app
+        loadSessions(app)
         Thread({ serve(app) }, "web-admin").start()
     }
 
@@ -105,6 +113,8 @@ object WebAdminServer {
         }
         server = null
         sessions.clear()
+        saveSessions()
+        app = null
     }
 
     fun url(): String {
@@ -484,7 +494,7 @@ object WebAdminServer {
 
             path == "/api/logout" && method == "POST" -> {
                 val token = cookie(headers)
-                if (token != null) sessions.remove(token)
+                if (token != null && sessions.remove(token) != null) saveSessions()
                 reply(out, 200, "application/json; charset=utf-8", ok(), cookie = clearCookie())
             }
 
@@ -1010,7 +1020,33 @@ object WebAdminServer {
     private fun newSession(): String {
         val token = randomHex(32)
         sessions[token] = System.currentTimeMillis() + SESSION_MS
+        saveSessions()
         return token
+    }
+
+    /** Reads back the console logins that were still valid when the previous process ended. */
+    private fun loadSessions(context: Context) {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SESSIONS, null) ?: return
+        val now = System.currentTimeMillis()
+        runCatching {
+            val stored = JSONObject(raw)
+            for (token in stored.keys()) {
+                val expiry = stored.optLong(token, 0L)
+                if (expiry > now) sessions[token] = expiry
+            }
+        }
+    }
+
+    /** Writes the live logins to disk so the next process keeps them; expired ones are dropped. */
+    private fun saveSessions() {
+        val context = app ?: return
+        val now = System.currentTimeMillis()
+        val stored = JSONObject()
+        for ((token, expiry) in sessions) {
+            if (expiry > now) stored.put(token, expiry)
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_SESSIONS, stored.toString()).apply()
     }
 
     private fun valid(token: String?): Boolean {

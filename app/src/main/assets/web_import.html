@@ -49,7 +49,7 @@
 
     <div id="gate" class="card hidden">
       <h2>需要先登录</h2>
-      <p class="muted">批量导入需要管理密码。请先打开控制台登录，再回到本页。</p>
+      <p class="muted">批量导入需要管理密码。请先打开控制台登录；登录成功后本页会自动进入，无需刷新。</p>
       <p><a class="link" href="/">去控制台登录 →</a></p>
     </div>
 
@@ -170,15 +170,27 @@
     const msg = (el, text, ok) => { el.textContent = text; el.className = 'msg ' + (ok ? 'ok' : 'err'); };
     const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-    async function boot() {
+    let authTimer = null;
+    async function loggedIn() {
       try {
         const r = await fetch('/api/status', { credentials: 'same-origin' });
         const s = await r.json();
-        if (!s.authenticated) { $('gate').classList.remove('hidden'); return; }
-        $('main').classList.remove('hidden');
-      } catch (e) {
-        $('gate').classList.remove('hidden');
-      }
+        return !!s.authenticated;
+      } catch (e) { return false; }
+    }
+    function showMain() {
+      if (authTimer) { clearInterval(authTimer); authTimer = null; }
+      $('gate').classList.add('hidden');
+      $('main').classList.remove('hidden');
+    }
+    function showGate() {
+      $('main').classList.add('hidden');
+      $('gate').classList.remove('hidden');
+      // 应用更新或重启后所有登录都会失效：家长在控制台重新登录后，本页自己恢复，不必手动刷新。
+      if (!authTimer) authTimer = setInterval(async () => { if (await loggedIn()) showMain(); }, 4000);
+    }
+    async function boot() {
+      if (await loggedIn()) showMain(); else showGate();
     }
 
     $('copyBtn').onclick = async () => {
@@ -238,6 +250,14 @@
           body: JSON.stringify({ mode: replace ? 'replace' : 'append', questions })
         });
         const j = await r.json().catch(() => ({}));
+        if (r.status === 401) {
+          // 登录已失效（应用更新或重启）：直接给重新登录的入口，登录后本页自动回来。
+          $('uploadBtn').disabled = false;
+          $('upMsg').textContent = '';
+          $('upMsg').className = 'msg';
+          showGate();
+          return;
+        }
         if (r.ok && j.ok) {
           msg($('upMsg'), '导入成功：新增 ' + j.imported + ' 题' +
             (j.skipped > 0 ? '，跳过 ' + j.skipped + ' 道重复题' : '') +
