@@ -1,7 +1,7 @@
 {
   "source": "国家中小学智慧教育平台 (basic.smartedu.cn)",
-  "moduleVersion": 780718015,
-  "crawledAt": "2026-12-07T11:40:16Z",
+  "moduleVersion": 256764072,
+  "crawledAt": "2026-12-14T17:32:28Z",
   "bookCount": 99,
   "books": [
     {
@@ -404,32 +404,27 @@
       "term": "spring",
       "subject": "科学",
       "category": "科学",
-      "bookId": "49fac3d2-916b-458d-8be1-c0142823cae9",
-      "bookTitle": "小学科学教科版一年级下册",
+      "bookId": "e2140b2c-925b-43c0-8b0d-0fab0806ff08",
+      "bookTitle": "新教材-小学科学教科版一年级下册",
       "units": [
         {
           "index": 0,
-          "unit": "我们周围的物体",
+          "unit": "第一单元 身边的物体",
           "lessons": [
-            "1.发现物体的特征",
-            "2.谁轻谁重",
-            "3.认识物体的形状",
-            "4.给物体分类",
-            "5.观察一瓶水",
-            "6.它们去哪里了",
-            "7.认识一袋空气"
+            "1.观察物体的特征",
+            "3.比较物体的轻重",
+            "4.认识物体的形状",
+            "5.观察一杯水",
+            "7.它们去哪里了"
           ]
         },
         {
           "index": 1,
-          "unit": "动物",
+          "unit": "第二单元 常见的动物",
           "lessons": [
-            "1.我们知道的动物",
-            "2.校园里的动物",
-            "3.观察一种动物",
-            "4.给动物建个\"家\"",
-            "5.观察鱼",
-            "6.给动物分类"
+            "2.观察一种动物",
+            "3.给蜗牛建个“家”",
+            "4.水中的动物"
           ]
         }
       ]
@@ -6583,6 +6578,20 @@
             "Section A What do we remember?",
             "Section B How can we improve our memory?"
           ]
+        },
+        {
+          "index": 4,
+          "unit": "Unit 5 Power of Ideas",
+          "lessons": [
+            "Section B How do we turn ideas into reality?"
+          ]
+        },
+        {
+          "index": 5,
+          "unit": "Unit 6 Beyond Earth",
+          "lessons": [
+            "Section B How far can we go into space?"
+          ]
         }
       ]
     },
@@ -6616,6 +6625,23 @@
             "8 中国人失掉自信力了吗",
             "9* 谈骨气",
             "10* 创造宣言"
+          ]
+        },
+        {
+          "index": 2,
+          "unit": "第三单元",
+          "lessons": [
+            "11 岳阳楼记"
+          ]
+        },
+        {
+          "index": 3,
+          "unit": "第四单元",
+          "lessons": [
+            "15 故乡",
+            "16 我的叔叔于勒",
+            "17* 孤独之旅",
+            "18* 蒲柳人家（节选）"
           ]
         }
       ]
