@@ -127,4 +127,56 @@ class EnvCheckTest {
         assertEquals(State.FAIL, row.state)
         assertEquals(listOf("adb shell appops set dev.plume.growquiz SCHEDULE_EXACT_ALARM allow"), row.adb)
     }
+
+    @Test fun backgroundKillDetectionAddsKeepAliveCommandsAndBrandGuide() {
+        val tvRow = EnvCheck.items(
+            sdk = 28, form = DeviceForm.TV, overlay = true, exactAlarm = true, batteryFree = true,
+            notifications = true, fullScreen = true, a11yEnabled = false, a11yBound = false,
+            snapBack = true, snapOkCount = 0, tts = "embedded", ttsWanted = true,
+            vendor = Vendor.SKYWORTH, frequentBgKills = true,
+        ).first { it.key == Key.BATTERY }
+        assertEquals(State.FAIL, tvRow.state)
+        assertEquals("频繁被后台强杀", tvRow.detail)
+        assertTrue(tvRow.fix.contains("创维"))
+        assertTrue(tvRow.adb.any { it.contains("RUN_IN_BACKGROUND") })
+        assertTrue(tvRow.adb.any { it.contains("set-standby-bucket") })
+
+        val restrictedPhone = EnvCheck.items(
+            sdk = 34, form = DeviceForm.PHONE, overlay = true, exactAlarm = true, batteryFree = true,
+            notifications = true, fullScreen = true, a11yEnabled = true, a11yBound = true,
+            snapBack = true, snapOkCount = 1, tts = "cloud", ttsWanted = true,
+            vendor = Vendor.HUAWEI, bgRestricted = true,
+        ).first { it.key == Key.BATTERY }
+        assertEquals(State.FAIL, restrictedPhone.state)
+        assertEquals("后台受限制", restrictedPhone.detail)
+        assertTrue(restrictedPhone.adb.isEmpty())
+        assertTrue(restrictedPhone.fix.contains("华为"))
+    }
+
+    @Test fun cloudVoiceWithoutOfflineBackupWarnsAndOlderAgeNotesNoAutoRead() {
+        val warn = EnvCheck.items(
+            sdk = 30, form = DeviceForm.TV, overlay = true, exactAlarm = true, batteryFree = true,
+            notifications = true, fullScreen = true, a11yEnabled = true, a11yBound = true,
+            snapBack = true, snapOkCount = 1, tts = "cloud", ttsWanted = true,
+            offlineVoiceReady = false,
+        ).first { it.key == Key.TTS }
+        assertEquals(State.WARN, warn.state)
+        assertTrue(warn.detail.contains("缺离线兜底"))
+
+        val older = EnvCheck.items(
+            sdk = 30, form = DeviceForm.TV, overlay = true, exactAlarm = true, batteryFree = true,
+            notifications = true, fullScreen = true, a11yEnabled = true, a11yBound = true,
+            snapBack = true, snapOkCount = 1, tts = "cloud", ttsWanted = true,
+            offlineVoiceReady = true, age = 12,
+        ).first { it.key == Key.TTS }
+        assertEquals(State.PASS, older.state)
+        assertTrue(older.detail.contains("12岁不自动朗读"))
+    }
+
+    @Test fun vendorAdbGuidesCoverMajorBrands() {
+        assertTrue(EnvCheck.vendorAdbGuide(Vendor.SKYWORTH).contains("上上下下左右左右"))
+        assertTrue(EnvCheck.vendorAdbGuide(Vendor.TCL).contains("上、下、左、右"))
+        assertTrue(EnvCheck.vendorAdbGuide(Vendor.HUAWEI).contains("USB 调试"))
+        assertTrue(EnvCheck.vendorAdbGuide(Vendor.OTHER).contains("版本号"))
+    }
 }

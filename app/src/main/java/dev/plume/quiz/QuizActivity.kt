@@ -102,6 +102,13 @@ class QuizActivity : Activity() {
     // delay grows per attempt, see QuizLock.retryDelay.
     private var reclaimAttempt = 0
     private var lastComeBackAt = 0L
+    private var stormNoted = false
+    private val stableForegroundReset = Runnable {
+        if (inForeground && !isFinishing && !isDestroyed) {
+            reclaimAttempt = 0
+            stormNoted = false
+        }
+    }
 
     // GrowQuiz: one focus-loss event per episode. Pulling the shade down is not an escape by itself —
     // the app the child then opens pauses this page, which is what brings it back — but how often it
@@ -115,6 +122,9 @@ class QuizActivity : Activity() {
     private var openedAt = 0L
     private var leftByUser = false
     private var lastPauseAt = 0L
+    private var lastResumeAt = 0L
+    private var lastPauseLogAt = 0L
+    private var lastReuseLogAt = 0L
 
     private val guardLoop: Runnable = object : Runnable {
         override fun run() {
@@ -170,6 +180,18 @@ class QuizActivity : Activity() {
         if (now - lastComeBackAt < QuizLock.retryDelay(reclaimAttempt)) return
         lastComeBackAt = now
         reclaimAttempt++
+        if (reclaimAttempt == QuizLock.RECLAIM_STORM_THRESHOLD && !stormNoted) {
+            stormNoted = true
+            dev.plume.DiagLog.event(
+                "quiz_reclaim_storm",
+                coveredPkg ?: dev.plume.QuizReturn.peekLastPkg(this),
+                mapOf(
+                    "attempts" to reclaimAttempt.toString(),
+                    "overlay" to Settings.canDrawOverlays(this).toString(),
+                ),
+            )
+        }
+        markExpectedIntent()
         try {
             startActivity(
                 Intent(this@QuizActivity, QuizActivity::class.java).addFlags(
@@ -205,10 +227,28 @@ class QuizActivity : Activity() {
     // spoken at once instead of waiting for a model to load.
     private var ttsNoted = false // the "no TTS engine" toast shows once
     private var ttsRetries = 0 // short retries while the engine is still loading, capped by TTS_RETRY_LIMIT
+    private var lastSpeakStartedAt = 0L
+    private var waitingForSpeechEnd = false
+    private var repeatDeferredNoted = false
     private val speakLoop: Runnable = object : Runnable {
         override fun run() {
             // A tablet with its screen off must stay silent. onResume restarts the loop when visible.
             if (!QuizLock.shouldNarrate(screenInteractive(), inForeground)) return
+            if (waitingForSpeechEnd) {
+                val elapsed = SystemClock.elapsedRealtime() - lastSpeakStartedAt
+                if (!QuizLock.shouldRepeatNarration(Voice.isSpeaking(), elapsed)) {
+                    if (!repeatDeferredNoted) {
+                        repeatDeferredNoted = true
+                        dev.plume.DiagLog.event("tts_repeat_deferred")
+                    }
+                    ui.postDelayed(this, 2_000L)
+                    return
+                }
+                // Wait a full quiet READ_REPEAT_MS after narration finishes before repeating.
+                waitingForSpeechEnd = false
+                ui.postDelayed(this, READ_REPEAT_MS)
+                return
+            }
             if (Voice.isUnusable()) {
                 ttsMissing() // no engine on this TV: say so once and stop trying
                 return
@@ -220,13 +260,17 @@ class QuizActivity : Activity() {
                 return
             }
             speakQuestion()
-            ui.postDelayed(this, READ_REPEAT_MS)
+            lastSpeakStartedAt = SystemClock.elapsedRealtime()
+            waitingForSpeechEnd = true
+            repeatDeferredNoted = false
+            ui.postDelayed(this, 2_000L)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sessionSolved = false
+        expectedIntentAt = 0L
         openedAt = SystemClock.elapsedRealtime()
         // GrowQuiz: remember what this page covers. When the question is over, the desktop hands it
         // back if the TV's memory manager took the player during a long question (see QuizReturn).
@@ -286,14 +330,21 @@ class QuizActivity : Activity() {
         super.onNewIntent(intent)
         // Consume our internal launch marker; a routine newIntent is never a child snap-back.
         expectedIntentAt = 0L
-        QuizReturn.capture(this)?.let { coveredPkg = it }
+        val now = SystemClock.elapsedRealtime()
+        val shouldLogReuse = now - lastReuseLogAt >= REUSE_LOG_GAP_MS
+        if (shouldLogReuse || coveredPkg == null) {
+            QuizReturn.capture(this)?.let { coveredPkg = it }
+        }
         // GrowQuiz: the alarm brings this page back instead of building it again, so onCreate's
         // quiz_open never runs. Nine hours on a tablet showed the cost: 150 quiz_popup_blocked
         // lines, each followed by the snapback_ok only a live page writes. The page was up; the
         // audit had no proof. Stamp the pop-up here as well, and mark it "reuse" so a report can
         // still tell a rebuilt page from one that came back from memory.
         QuizPrefs(this).lastQuizOpenAt = System.currentTimeMillis()
-        dev.plume.DiagLog.event("quiz_open", "", mapOf("reuse" to "1"))
+        if (shouldLogReuse) {
+            lastReuseLogAt = now
+            dev.plume.DiagLog.event("quiz_open", "", mapOf("reuse" to "1"))
+        }
         // A parent-forced rest takes over immediately; an anti-guess rest waits while the wrong
         // answer's explanation is still speaking, then takes over when showNextQuestion() runs.
         if (QuizLock.shouldInterruptForRest(restRemaining() > 0L, explaining, QuizPrefs(this).restForced)) {
@@ -316,7 +367,7 @@ class QuizActivity : Activity() {
         super.onResume()
         inForeground = true
         isForeground = true
-        expectedIntentAt = 0L
+        lastResumeAt = SystemClock.elapsedRealtime()
         if (!solved && !isFinishing) {
             QuizMediaControl.acquireAndPause(this, coveredPkg)
         }
@@ -329,7 +380,8 @@ class QuizActivity : Activity() {
         } else if (!changing && !solved) {
             startReading() // resume narration only on the visible, bright page
         }
-        reclaimAttempt = 0 // the page is in front: the next escape gets the quick first retry again
+        ui.removeCallbacks(stableForegroundReset)
+        ui.postDelayed(stableForegroundReset, QuizLock.STABLE_FOREGROUND_MS)
         noteSnapBack() // a comeback that was on its way has arrived: that is the proof the console shows
         ui.removeCallbacks(guardLoop) // one watchdog, started here, re-posted by itself
         ui.postDelayed(guardLoop, GUARD_POLL_MS)
@@ -352,6 +404,7 @@ class QuizActivity : Activity() {
         super.onPause()
         inForeground = false
         isForeground = false
+        ui.removeCallbacks(stableForegroundReset)
         val now = SystemClock.elapsedRealtime()
         lastPauseAt = now
         explainToken++ // pause any post-explanation advance; onResume replays the explanation if still owed
@@ -362,7 +415,22 @@ class QuizActivity : Activity() {
         // Back at once, without waiting for the next tick of the loop: at this instant the page still has
         // a window on screen, which is the one case Android still allows a start from the background. It
         // beats the loop by up to a second on TVs without "display over other apps".
-        if (!isFinishing && !solved) comeBack()
+        if (!isFinishing && !solved) {
+            if (now - lastPauseLogAt >= PAUSE_LOG_GAP_MS) {
+                lastPauseLogAt = now
+                dev.plume.DiagLog.event(
+                    "quiz_pause_escape",
+                    "",
+                    mapOf(
+                        "sinceResumeMs" to (if (lastResumeAt > 0L) (now - lastResumeAt).toString() else "-1"),
+                        "covered" to (coveredPkg ?: dev.plume.QuizReturn.peekLastPkg(this)),
+                        "overlay" to Settings.canDrawOverlays(this).toString(),
+                        "attempt" to reclaimAttempt.toString(),
+                    ),
+                )
+            }
+            comeBack()
+        }
     }
 
     private fun createContent(): View {
@@ -637,6 +705,9 @@ class QuizActivity : Activity() {
         // sentence by itself.
         ui.removeCallbacks(speakLoop)
         ttsRetries = 0
+        lastSpeakStartedAt = 0L
+        waitingForSpeechEnd = false
+        repeatDeferredNoted = false
         if (!QuizPrefs(this).voice) return // the parents turned narration off in the web console
         if (!voiceAppliesTo(current)) return // the older questions are read from the screen, not the speaker
         speakLoop.run()
@@ -644,6 +715,8 @@ class QuizActivity : Activity() {
 
     private fun stopReading() {
         ui.removeCallbacks(speakLoop)
+        waitingForSpeechEnd = false
+        lastSpeakStartedAt = 0L
         Voice.stop()
     }
 
@@ -1002,8 +1075,8 @@ class QuizActivity : Activity() {
         // Best-effort recovery for ordinary installations; Device Owner uses real lock-task enforcement.
         if (!solved && !lockActive) {
             ui.postDelayed({
-                if (!solved && !isFinishing) {
-                    startActivity(Intent(this, QuizActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                if (!solved && !isFinishing && !inForeground) {
+                    comeBack()
                 }
             }, 250L)
         }
@@ -1036,7 +1109,17 @@ class QuizActivity : Activity() {
             // taking the screen back from a dialog the system owns would only fight it. An actual
             // escape pauses this page, and that path does bring it back.
             focusLossNoted = true
-            dev.plume.DiagLog.event("quiz_focus_lost")
+            val now = SystemClock.elapsedRealtime()
+            dev.plume.DiagLog.event(
+                "quiz_focus_lost",
+                "",
+                mapOf(
+                    "sinceOpenMs" to (if (openedAt > 0L) (now - openedAt).toString() else "-1"),
+                    "sinceResumeMs" to (if (lastResumeAt > 0L) (now - lastResumeAt).toString() else "-1"),
+                    "covered" to (coveredPkg ?: dev.plume.QuizReturn.peekLastPkg(this)),
+                    "inFg" to inForeground.toString(),
+                ),
+            )
         }
     }
 
@@ -1108,6 +1191,8 @@ class QuizActivity : Activity() {
 
         /** A comeback that lands within this window counts as ours; anything slower was the child coming back. */
         private const val SNAP_OK_MS = 4_000L
+        private const val REUSE_LOG_GAP_MS = 1_000L
+        private const val PAUSE_LOG_GAP_MS = 5_000L
 
         /** Set when a quiz is completed; MainActivity reads (and clears) it to skip the admin prompt then. */
         @Volatile var justFinished = false

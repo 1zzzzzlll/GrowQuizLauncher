@@ -45,6 +45,7 @@ object CloudTts {
         val gen: Int,
         val onFallback: (() -> Unit)?,
         val onDone: (() -> Unit)? = null,
+        val part: String = "single",
     )
 
     private val queue = LinkedBlockingQueue<Say>()
@@ -59,6 +60,7 @@ object CloudTts {
     @Volatile private var playedAt = 0L
     @Volatile private var cooldownUntil = 0L
     @Volatile private var speakingUntil = 0L
+    @Volatile private var busy = false
     @Volatile private var activePlayer: MediaPlayer? = null
     private var worker: Thread? = null
 
@@ -80,6 +82,13 @@ object CloudTts {
     internal fun hasValidCachedFile(file: File): Boolean =
         file.isFile && file.length() > MIN_VALID_MP3_BYTES
 
+    /** Wait budget for MediaPlayer playback so unindexed/piped MP3s never cut off early. */
+    internal fun playbackWaitMs(reportedDurationMs: Int, textLength: Int): Long {
+        val estimatedMs = (textLength.coerceAtLeast(1) * 380L + 4_000L).coerceIn(8_000L, 45_000L)
+        val reportedMs = if (reportedDurationMs > 0) reportedDurationMs.toLong() + 3_000L else 0L
+        return maxOf(estimatedMs, reportedMs).coerceAtMost(50_000L)
+    }
+
     /** Clears any transient network cooldown (e.g. when a parent explicitly taps the console test button). */
     fun resetCooldown() {
         cooldownUntil = 0L
@@ -94,7 +103,7 @@ object CloudTts {
     fun playedAt(): Long = playedAt
 
     fun isSpeaking(): Boolean =
-        activePlayer != null || SystemClock.elapsedRealtime() < speakingUntil
+        busy || queue.isNotEmpty() || activePlayer != null || SystemClock.elapsedRealtime() < speakingUntil
 
     fun speak(
         context: Context,
@@ -116,7 +125,13 @@ object CloudTts {
      * Speaks [first] (the stem) immediately and downloads [rest] (the options) in parallel while
      * [first] is being spoken, so there is no network gap between the question and its options.
      */
-    fun speakParts(context: Context, first: String, rest: String, onFallback: () -> Unit): Boolean {
+    fun speakParts(
+        context: Context,
+        first: String,
+        rest: String,
+        onFallbackFirst: () -> Unit,
+        onFallbackRest: (() -> Unit)? = null,
+    ): Boolean {
         if (first.isBlank() || !isConfigured()) return false
         val appCtx = context.applicationContext
         app = appCtx
@@ -128,9 +143,9 @@ object CloudTts {
                 if (mine == gen) runCatching { ensureCached(appCtx, rest, background = true, expectedGen = mine) }
             }
         }
-        queue.offer(Say(first, mine, onFallback))
+        queue.offer(Say(first, mine, onFallbackFirst, part = "stem"))
         if (rest.isNotBlank()) {
-            queue.offer(Say(rest, mine, onFallback = null))
+            queue.offer(Say(rest, mine, onFallbackRest, part = "options"))
         }
         return true
     }
@@ -164,11 +179,14 @@ object CloudTts {
                         return@Thread
                     }
                     if (say.gen != gen) continue
+                    busy = true
                     try {
                         process(say)
                     } catch (e: Throwable) {
                         android.util.Log.w("GrowQuiz", "cloud tts worker error", e)
                         if (say.gen == gen) say.onDone?.invoke()
+                    } finally {
+                        busy = false
                     }
                 }
             }.apply {
@@ -188,15 +206,20 @@ object CloudTts {
         val mp3 = ensureCached(context, say.text, background = false, expectedGen = say.gen)
         if (mp3 == null) {
             if (say.gen == gen) {
-                // Drop any queued second half of this question and hand the whole reading to offline fallback.
+                // Drop any queued second half of this question and hand the reading to offline fallback.
                 gen++
                 queue.clear()
-                if (say.onFallback != null) say.onFallback.invoke() else say.onDone?.invoke()
+                if (say.onFallback != null) {
+                    DiagLog.event("tts_fallback", "fetch", mapOf("part" to say.part))
+                    say.onFallback.invoke()
+                } else {
+                    say.onDone?.invoke()
+                }
             }
             return
         }
         if (say.gen != gen) return
-        if (playMp3(context, mp3, say.gen, say.onFallback) && say.gen == gen) {
+        if (playMp3(context, mp3, say.gen, say.text.length, say.part, say.onFallback) && say.gen == gen) {
             say.onDone?.invoke()
         }
     }
@@ -295,7 +318,14 @@ object CloudTts {
     }
 
     /** Returns true when playback finished on its own; false when cancelled or handed to [onFallback]. */
-    private fun playMp3(context: Context, file: File, mine: Int, onFallback: (() -> Unit)?): Boolean {
+    private fun playMp3(
+        context: Context,
+        file: File,
+        mine: Int,
+        textLength: Int,
+        part: String,
+        onFallback: (() -> Unit)?,
+    ): Boolean {
         val manager = context.getSystemService(AudioManager::class.java)
         val requestOwnFocus = !dev.plume.quiz.MediaPlaybackRules.shouldSkipUtteranceAudioFocus(
             quizHoldingFocus = dev.plume.quiz.QuizMediaControl.holdingFocus,
@@ -315,6 +345,9 @@ object CloudTts {
         val done = CountDownLatch(1)
         val player = MediaPlayer()
         var failed = false
+        var errWhat = 0
+        var errExtra = 0
+        var reportedDur = -1
         try {
             player.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -327,25 +360,46 @@ object CloudTts {
             }
             player.setVolume(1.0f, 1.0f)
             player.setOnCompletionListener { done.countDown() }
-            player.setOnErrorListener { _, _, _ ->
+            player.setOnErrorListener { _, what, extra ->
                 failed = true
+                errWhat = what
+                errExtra = extra
                 done.countDown()
                 true
             }
             player.prepare()
             if (mine != gen) return false
+            reportedDur = runCatching { player.duration }.getOrDefault(-1)
             activePlayer = player
             player.start()
             playedAt = SystemClock.elapsedRealtime()
-            val maxWaitMs = (player.duration.coerceIn(500, 45_000) + 1_500).toLong()
+            val maxWaitMs = playbackWaitMs(reportedDur, textLength)
             val deadline = SystemClock.elapsedRealtime() + maxWaitMs
+            var completed = false
             while (mine == gen && SystemClock.elapsedRealtime() < deadline) {
-                if (done.await(40, TimeUnit.MILLISECONDS)) break
+                if (done.await(40, TimeUnit.MILLISECONDS)) {
+                    completed = true
+                    break
+                }
             }
             if (mine != gen) return false
+            if (!completed && !failed) {
+                DiagLog.event("tts_cloud_timeout", "dur=$reportedDur len=$textLength wait=$maxWaitMs", mapOf("part" to part))
+            }
             if (failed) {
+                DiagLog.event(
+                    "tts_cloud_play_fail",
+                    "what=$errWhat extra=$errExtra",
+                    mapOf(
+                        "part" to part,
+                        "dur" to reportedDur.toString(),
+                        "bytes" to file.length().toString(),
+                        "len" to textLength.toString(),
+                    ),
+                )
                 runCatching { file.delete() } // corrupted file: evict and fall back
                 if (onFallback != null) {
+                    DiagLog.event("tts_fallback", "play", mapOf("part" to part))
                     onFallback.invoke()
                     return false
                 }
@@ -353,8 +407,18 @@ object CloudTts {
             return true
         } catch (e: Exception) {
             android.util.Log.w("GrowQuiz", "cloud mp3 play failed", e)
-            DiagLog.event("tts_cloud_play_fail", e.message ?: e.javaClass.simpleName)
+            DiagLog.event(
+                "tts_cloud_play_fail",
+                e.message ?: e.javaClass.simpleName,
+                mapOf(
+                    "part" to part,
+                    "dur" to reportedDur.toString(),
+                    "bytes" to file.length().toString(),
+                    "len" to textLength.toString(),
+                ),
+            )
             if (mine == gen && onFallback != null) {
+                DiagLog.event("tts_fallback", "play", mapOf("part" to part))
                 onFallback.invoke()
                 return false
             }

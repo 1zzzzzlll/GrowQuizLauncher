@@ -113,8 +113,26 @@ class QuizGuardService : Service() {
             .build()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        DiagLog.event("guard_task_removed")
+        QuizScheduler.ensureScheduled(applicationContext)
+        QuizWatchdog.ensure(applicationContext)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(restCheck)
+        val prefs = QuizPrefs(this)
+        val session = QuizLock.sessionActive(
+            quizActive = prefs.quizActive,
+            restGuard = prefs.restGuard,
+            restUntil = prefs.restUntil,
+            now = System.currentTimeMillis(),
+            restForced = prefs.restForced,
+        )
+        if (runningForeground && QuizLock.guardWanted(prefs.enabled, prefs.restScheduleEnabled, session)) {
+            DiagLog.event("guard_destroyed_unexpected")
+        }
         runningForeground = false
         super.onDestroy()
     }
@@ -131,6 +149,8 @@ class QuizGuardService : Service() {
          * the desktop syncs on every resume, and a start per resume would be noise for the system.
          */
         @Volatile private var runningForeground = false
+
+        fun isRunning(): Boolean = runningForeground
 
         /**
          * True while one of our activities is on screen, kept by [dev.plume.App]. A foreground-service

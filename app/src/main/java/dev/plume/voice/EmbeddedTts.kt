@@ -48,6 +48,7 @@ object EmbeddedTts {
     private class Say(val text: String, val gen: Int, val play: Boolean, val onDone: (() -> Unit)? = null)
 
     private val queue = LinkedBlockingQueue<Say>()
+    private val engineLock = Object()
 
     @Volatile private var engine: OfflineTts? = null
     @Volatile private var sampleRate = 22_050
@@ -60,6 +61,7 @@ object EmbeddedTts {
     /** When a sentence last reached the speaker: the console's test button waits for this to move. */
     @Volatile private var playedAt = 0L
     @Volatile private var speaking = false
+    @Volatile private var busySpeaking = false
 
     private var worker: Thread? = null
 
@@ -71,7 +73,7 @@ object EmbeddedTts {
 
     fun playedAt(): Long = playedAt
 
-    fun isSpeaking(): Boolean = speaking
+    fun isSpeaking(): Boolean = speaking || busySpeaking || queue.any { it.play }
 
     @Synchronized
     fun prepare(context: Context, pack: VoicePack) {
@@ -142,13 +144,15 @@ object EmbeddedTts {
                 app?.let { dev.plume.quiz.QuizVoice.warm(it) }
             } finally {
                 loading = false
+                synchronized(engineLock) { engineLock.notifyAll() }
             }
         }.start()
     }
 
     fun speak(context: Context, text: String, flush: Boolean, onDone: (() -> Unit)? = null): Boolean {
-        if (text.isBlank() || engine == null) return false
+        if (text.isBlank() || (engine == null && !loading)) return false
         app = context.applicationContext
+        startWorker()
         if (flush) {
             gen++
             queue.clear()
@@ -199,29 +203,52 @@ object EmbeddedTts {
 
     private fun say(say: Say) {
         val context = app
-        val engine = engine
-        if (context == null || engine == null) {
+        if (context == null) {
             if (say.play && say.gen == gen) say.onDone?.invoke()
             return
         }
         if (say.gen != gen) return
-        val cached = cachedClip(context, say.text)
-        if (cached != null) {
-            if (say.play && say.gen == gen) {
-                playBuffer(context, cached, say.gen)
-                if (say.gen == gen) say.onDone?.invoke()
+        if (say.play) busySpeaking = true
+        try {
+            var active = engine
+            if (active == null && loading) {
+                val deadline = SystemClock.elapsedRealtime() + 25_000L
+                synchronized(engineLock) {
+                    while (engine == null && loading && say.gen == gen && SystemClock.elapsedRealtime() < deadline) {
+                        runCatching { engineLock.wait(250L) }
+                    }
+                }
+                active = engine
             }
-            return
-        }
-        if (!say.play) {
-            val audio = engine.generate(say.text, speaker, SPEED)
             if (say.gen != gen) return
-            val data = normalizeToPcm(audio.samples)
-            if (data.isNotEmpty()) runCatching { writeClip(context, say.text, data) }
-            return
+            if (active == null) {
+                if (say.play) {
+                    dev.plume.quiz.QuizVoice.warm(context)
+                    val ok = dev.plume.quiz.QuizVoice.speak(say.text, flush = false, onDone = say.onDone)
+                    if (!ok) say.onDone?.invoke()
+                }
+                return
+            }
+            val cached = cachedClip(context, say.text)
+            if (cached != null) {
+                if (say.play && say.gen == gen) {
+                    playBuffer(context, cached, say.gen)
+                    if (say.gen == gen) say.onDone?.invoke()
+                }
+                return
+            }
+            if (!say.play) {
+                val audio = active.generate(say.text, speaker, SPEED)
+                if (say.gen != gen) return
+                val data = normalizeToPcm(audio.samples)
+                if (data.isNotEmpty()) runCatching { writeClip(context, say.text, data) }
+                return
+            }
+            streamAndCache(context, active, say.text, say.gen)
+            if (say.gen == gen) say.onDone?.invoke()
+        } finally {
+            if (say.play) busySpeaking = false
         }
-        streamAndCache(context, engine, say.text, say.gen)
-        if (say.gen == gen) say.onDone?.invoke()
     }
 
     /**
@@ -275,6 +302,9 @@ object EmbeddedTts {
             } as (FloatArray) -> Int
             engine.generateWithCallback(text, speaker, SPEED, callback)
             if (firstSoundMs > 2500) DiagLog.event("tts_local_slow", "chars=${text.length} ms=$firstSoundMs")
+            if (!interrupted && totalFrames == 0) {
+                DiagLog.event("tts_local_empty", "chars=${text.length}")
+            }
             if (!interrupted && totalFrames > 0) {
                 val full = ShortArray(collected.sumOf { it.size })
                 var pos = 0

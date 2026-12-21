@@ -117,6 +117,8 @@ object WebAdminServer {
         app = null
     }
 
+    fun lanIp(): String = runCatching { localIpAddress().orEmpty() }.getOrDefault("")
+
     fun url(): String {
         val address = localIpAddress() ?: return "http://localhost:$port"
         return "http://$address:$port"
@@ -434,6 +436,27 @@ object WebAdminServer {
                         // settings path (phone/tablet: every page is there).
                         .put("sdk", android.os.Build.VERSION.SDK_INT)
                         .put("form", dev.plume.DeviceProbe.form(context))
+                        .put("vendor", dev.plume.Vendor.current)
+                        .put("model", android.os.Build.MODEL)
+                        .put("appVersion", runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }.getOrDefault(""))
+                        .put("deviceCode", dev.plume.ReportUpload.shortCode(context))
+                        .put("lanIp", lanIp())
+                        .also { obj ->
+                            val formNow = dev.plume.DeviceProbe.form(context)
+                            val tvNow = formNow != dev.plume.DeviceForm.PHONE && formNow != dev.plume.DeviceForm.TABLET
+                            val bgSnap = runCatching { dev.plume.BgHealth.snapshot(context) }.getOrNull()
+                            val (lastUpAt, lastUpOk) = dev.plume.ReportUpload.lastUploadStatus(context)
+                            obj.put("batteryFree", dev.plume.quiz.QuizReady.batteryFree(context))
+                                .put("bgRestricted", bgSnap?.bgRestricted ?: false)
+                                .put("frequentBgKills", bgSnap?.frequentKills ?: false)
+                                .put("bootStarts", bgSnap?.bootStarts ?: 0)
+                                .put("lastExitReason", bgSnap?.lastExitReason.orEmpty())
+                                .put("offlineVoiceReady", runCatching { dev.plume.voice.Voice.hasOfflineBackup(context) }.getOrDefault(false))
+                                .put("vendorBgGuide", dev.plume.EnvCheck.vendorBgGuide(dev.plume.Vendor.current, tvNow))
+                                .put("vendorAdbGuide", dev.plume.EnvCheck.vendorAdbGuide(dev.plume.Vendor.current))
+                                .put("lastUploadAt", lastUpAt)
+                                .put("lastUploadOk", lastUpOk)
+                        }
                         .put("crash", dev.plume.CrashLog.peek(context) ?: "")
                         .also { dev.plume.voice.Voice.warm(context) }
                         .put("tts", dev.plume.quiz.TtsProbe.describe())
@@ -932,6 +955,30 @@ object WebAdminServer {
                 if (json.has("cloud")) dev.plume.voice.Voice.preferCloud(context, json.optBoolean("cloud", true))
                 if (json.has("on")) dev.plume.voice.Voice.preferEmbedded(context, json.optBoolean("on", true))
                 reply(out, 200, "application/json; charset=utf-8", ok())
+            }
+
+            path == "/api/diag/upload" && method == "POST" -> {
+                if (!valid(cookie(headers))) return reply(out, 401, "application/json; charset=utf-8", error("not logged in"))
+                val note = runCatching { JSONObject(body.ifEmpty { "{}" }).optString("note").take(200) }.getOrDefault("")
+                val res = dev.plume.ReportUpload.uploadNow(context, note)
+                val json = JSONObject()
+                    .put("ok", res.ok)
+                    .put("deviceCode", res.deviceCode)
+                    .put("eventCount", res.eventCount)
+                    .put("error", res.error)
+                    .put("sentAt", res.sentAt)
+                reply(out, 200, "application/json; charset=utf-8", json.toString())
+            }
+
+            path == "/api/diag/export" && method == "GET" -> {
+                if (!valid(cookie(headers))) return reply(out, 401, "application/json; charset=utf-8", error("not logged in"))
+                val code = dev.plume.ReportUpload.shortCode(context)
+                val (json, _) = dev.plume.ReportUpload.buildReportJson(context, manual = true, userNote = "web_export")
+                replyBytes(
+                    out, 200, "application/json; charset=utf-8",
+                    json.toByteArray(Charsets.UTF_8),
+                    extraHeader = "Content-Disposition: attachment; filename=\"growquiz-diag-$code.json\"",
+                )
             }
 
             else -> reply(out, if (method == "GET" || method == "POST") 404 else 405, "application/json; charset=utf-8", error("not found"))

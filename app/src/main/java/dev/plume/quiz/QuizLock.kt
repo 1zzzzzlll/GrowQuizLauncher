@@ -33,6 +33,34 @@ object QuizLock {
     fun shouldNarrate(screenInteractive: Boolean, pageForeground: Boolean): Boolean =
         screenInteractive && pageForeground
 
+    /** Foreground duration required before resetting [retryDelay] backoff (stops self-reclaim storms). */
+    const val STABLE_FOREGROUND_MS = 2_000L
+
+    /** Consecutive reclaim attempts without stable foreground before logging a storm event. */
+    const val RECLAIM_STORM_THRESHOLD = 5
+
+    /** Upper bound for holding off the repeat timer while an engine still reports speaking. */
+    const val MAX_SPEECH_HOLD_MS = 45_000L
+
+    /** Whether the repeat timer may start another reading without cutting off active speech. */
+    fun shouldRepeatNarration(
+        speaking: Boolean,
+        elapsedSinceStartMs: Long,
+        maxSpeechHoldMs: Long = MAX_SPEECH_HOLD_MS,
+    ): Boolean = !speaking || elapsedSinceStartMs >= maxSpeechHoldMs
+
+    /**
+     * Whether to post the full-screen-intent notification fallback after a direct startActivity.
+     * Delaying this fallback avoids double-delivering singleTask intents on Android 9 firmwares
+     * that already opened the page from startActivity.
+     */
+    fun shouldPostFullScreenFallback(
+        quizForeground: Boolean,
+        lastQuizOpenAt: Long,
+        launchAt: Long,
+        resting: Boolean,
+    ): Boolean = !quizForeground && (resting || lastQuizOpenAt < launchAt)
+
     /** Both anti-guess rest and a parent-started rest count; either owns the screen until it expires. */
     fun restOwed(restGuard: Boolean, restForced: Boolean, restUntil: Long, now: Long): Boolean =
         (restGuard || restForced) && restUntil > now

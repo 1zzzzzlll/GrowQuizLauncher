@@ -320,4 +320,19 @@ class QuizLockTest {
     fun `the blocked-app reminder is not fought`() {
         assertFalse(QuizLock.restPageMissing(restOwed = true, pageForeground = false, screenInteractive = true, reminderUp = true))
     }
+
+    @Test
+    fun `repeat narration waits while speech is active up to safety cap`() {
+        assertFalse(QuizLock.shouldRepeatNarration(speaking = true, elapsedSinceStartMs = 20_000L))
+        assertTrue(QuizLock.shouldRepeatNarration(speaking = false, elapsedSinceStartMs = 20_000L))
+        assertTrue(QuizLock.shouldRepeatNarration(speaking = true, elapsedSinceStartMs = QuizLock.MAX_SPEECH_HOLD_MS))
+    }
+
+    @Test
+    fun `full screen notification fallback skips healthy launches`() {
+        assertFalse(QuizLock.shouldPostFullScreenFallback(quizForeground = true, lastQuizOpenAt = 100L, launchAt = 200L, resting = false))
+        assertFalse(QuizLock.shouldPostFullScreenFallback(quizForeground = false, lastQuizOpenAt = 250L, launchAt = 200L, resting = false))
+        assertTrue(QuizLock.shouldPostFullScreenFallback(quizForeground = false, lastQuizOpenAt = 100L, launchAt = 200L, resting = false))
+        assertTrue(QuizLock.shouldPostFullScreenFallback(quizForeground = false, lastQuizOpenAt = 250L, launchAt = 200L, resting = true))
+    }
 }

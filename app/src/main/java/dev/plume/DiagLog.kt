@@ -60,6 +60,17 @@ object DiagLog {
         }
     }
 
+    /** The newest [limit] event lines regardless of prior uploads, for manual submit/export. */
+    fun recentLines(context: Context, limit: Int = 500): List<String> {
+        val f = File(context.filesDir, FILE)
+        if (!f.isFile) return emptyList()
+        return try {
+            f.readLines().takeLast(limit)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     /**
      * The lines after the one a report ended with. Some TVs boot with a wall clock hours behind and
      * set it about half a minute in: every line written before that carries an old timestamp, so a

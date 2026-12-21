@@ -21,6 +21,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -155,18 +156,29 @@ def _normalize_mp3(raw_mp3: bytes) -> bytes:
         if sys.byteorder != "little":
             pcm.byteswap()
 
-        enc = subprocess.run(
-            [
-                "ffmpeg", "-hide_banner", "-loglevel", "error",
-                "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", "pipe:0",
-                "-b:a", "64k", "-f", "mp3", "pipe:1",
-            ],
-            input=pcm.tobytes(),
-            capture_output=True,
-            timeout=8,
-            check=True,
-        )
-        return enc.stdout if len(enc.stdout) > 200 else raw_mp3
+        out_path = ""
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
+                out_path = tf.name
+            subprocess.run(
+                [
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", "pipe:0",
+                    "-b:a", "64k", out_path,
+                ],
+                input=pcm.tobytes(),
+                capture_output=True,
+                timeout=8,
+                check=True,
+            )
+            encoded = Path(out_path).read_bytes()
+            return encoded if len(encoded) > 200 else raw_mp3
+        finally:
+            if out_path:
+                try:
+                    os.unlink(out_path)
+                except OSError:
+                    pass
     except Exception as e:
         print(f"growquiz-tts: normalize fallback ({e})", file=sys.stderr, flush=True)
         return raw_mp3
@@ -216,7 +228,7 @@ def _synthesize(text: str, voice: str) -> bytes:
                     pause = 0.45 if ("No audio" in msg or "empty audio" in msg) else 0.15
                     if deadline - time.monotonic() > pause + 1.8:
                         time.sleep(pause)
-    raise RuntimeError(f"synth failed: {last_err}")
+    raise RuntimeError(f"synth failed: {type(last_err).__name__}: {last_err}")
 
 
 def _maybe_prune() -> None:

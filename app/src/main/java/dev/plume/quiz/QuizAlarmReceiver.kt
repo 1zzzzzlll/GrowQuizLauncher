@@ -20,6 +20,7 @@ class QuizAlarmReceiver : BroadcastReceiver() {
         // GrowQuiz: one alarm, two deliveries on some firmware (see QuizLock.duplicateAlarm). The
         // second would reschedule, pop the page again and count as a second alarm in the report.
         if (QuizLock.duplicateAlarm(prefs.lastAlarmAt, System.currentTimeMillis())) return
+        dev.plume.BgHealth.noteAlarmFired(context)
         // GrowQuiz: read the due time before rescheduling overwrites it, so the event can say how
         // late the alarm really was — the number that tells an inexact fallback from a broken alarm.
         val due = prefs.nextTriggerAt
@@ -52,20 +53,24 @@ class QuizAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         private const val CHANNEL = "quiz_alarm"
+        private const val FULLSCREEN_FALLBACK_DELAY_MS = 400L
+        private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
         /** Shared with QuizActivity, which cancels the alarm notification once the page is on screen. */
         const val NOTIFICATION_ID = 9
 
         /** Opens a question or a parent-timed rest directly, with the alarm notification as the fallback. */
         fun openQuiz(context: Context, resting: Boolean = false) {
+            val app = context.applicationContext
             if (!QuizLock.shouldRelaunchForAlarm(QuizActivity.isForeground, resting)) {
                 // Already visibly on screen: record proof for PopupAudit without bouncing singleTask
                 // through onPause/onNewIntent/onResume (which caused fake snapback_ok storms).
-                QuizPrefs(context).lastQuizOpenAt = System.currentTimeMillis()
+                QuizPrefs(app).lastQuizOpenAt = System.currentTimeMillis()
                 DiagLog.event("quiz_open", "", mapOf("reuse" to "1", "fg" to "1"))
-                context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+                app.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
                 return
             }
+            val launchAt = System.currentTimeMillis()
             QuizActivity.markExpectedIntent()
             try {
                 context.startActivity(
@@ -78,9 +83,29 @@ class QuizAlarmReceiver : BroadcastReceiver() {
             } catch (e: Exception) {
                 DiagLog.event("quiz_popup_blocked", e.message ?: e.javaClass.simpleName)
             }
-            // A direct start throws nothing when Android silently drops it. The full-screen intent is
-            // the path an alarm (or a parent command) can use from the background on Android 10+.
-            notifyFullScreen(context, resting)
+            // A direct start throws nothing when Android silently drops it. Delay the full-screen
+            // notification fallback briefly so healthy Android 9+ launches do not receive a second
+            // singleTask intent that bounces QuizActivity through onPause -> comeBack -> onNewIntent.
+            main.postDelayed({
+                if (QuizLock.shouldPostFullScreenFallback(
+                        quizForeground = QuizActivity.isForeground,
+                        lastQuizOpenAt = QuizPrefs(app).lastQuizOpenAt,
+                        launchAt = launchAt,
+                        resting = resting,
+                    )
+                ) {
+                    DiagLog.event(
+                        "quiz_popup_fallback",
+                        if (resting) "rest" else "quiz",
+                        mapOf(
+                            "overlay" to Settings.canDrawOverlays(app).toString(),
+                            "lastPkg" to dev.plume.QuizReturn.peekLastPkg(app),
+                            "guard" to QuizGuardService.isRunning().toString(),
+                        ),
+                    )
+                    notifyFullScreen(app, resting)
+                }
+            }, FULLSCREEN_FALLBACK_DELAY_MS)
         }
 
         private fun notifyFullScreen(context: Context, resting: Boolean) {
@@ -141,6 +166,10 @@ class QuizAlarmReceiver : BroadcastReceiver() {
                     // to the front; a clear one means the start was dropped outright. Two different
                     // faults that read the same in a report without this field.
                     "active" to prefs.quizActive.toString(),
+                    "lastPkg" to dev.plume.QuizReturn.peekLastPkg(context),
+                    "batteryFree" to QuizReady.batteryFree(context).toString(),
+                    "guard" to QuizGuardService.isRunning().toString(),
+                    "a11y" to (dev.plume.HomeOverride.running != null).toString(),
                 ),
             )
         }

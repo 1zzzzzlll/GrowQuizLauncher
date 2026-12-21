@@ -4728,7 +4728,7 @@ class MainActivity : Activity() {
     }
 
     /** A small Plume-styled menu just above [anchor] (under it when [below]); Back closes it. [rows] builds its rows. */
-    private fun popupMenu(anchor: View, below: Boolean = false, rows: (dismiss: () -> Unit) -> List<View>) {
+    private fun popupMenu(anchor: View, below: Boolean = false, maxWidthDp: Int = 360, rows: (dismiss: () -> Unit) -> List<View>) {
         val list: LinearLayout = if (glassActive()) glassSurface(dp(14).toFloat()) else LinearLayout(this).apply {
             background = if (dark) rimCard(dp(12), false, solid = true) else GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
@@ -4751,7 +4751,7 @@ class MainActivity : Activity() {
         // As wide as the longest item, never narrower than the tile or card it opens from.
         // A very long translation wraps onto two lines instead of stretching across the screen.
         list.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-        menu.width = list.measuredWidth.coerceIn(anchor.width, maxOf(anchor.width, dp(360)))
+        menu.width = list.measuredWidth.coerceIn(anchor.width, maxOf(anchor.width, dp(maxWidthDp)))
         list.measure(View.MeasureSpec.makeMeasureSpec(menu.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
         menu.height = if (list.measuredHeight > menuCap) menuCap else LinearLayout.LayoutParams.WRAP_CONTENT
         val at = IntArray(2).also { anchor.getLocationInWindow(it) }
@@ -4929,9 +4929,12 @@ class MainActivity : Activity() {
      */
     private fun showEnvCheck(anchor: View) {
         val quiz = dev.plume.quiz.QuizPrefs(this)
+        val bg = BgHealth.snapshot(this)
+        val form = DeviceProbe.form(this)
+        val tv = form != DeviceForm.PHONE && form != DeviceForm.TABLET
         val items = EnvCheck.items(
             sdk = Build.VERSION.SDK_INT,
-            form = DeviceProbe.form(this),
+            form = form,
             overlay = Settings.canDrawOverlays(this),
             exactAlarm = DeviceProbe.exactAlarm(this),
             batteryFree = dev.plume.quiz.QuizReady.batteryFree(this),
@@ -4945,22 +4948,38 @@ class MainActivity : Activity() {
             ttsWanted = quiz.voice,
             pack = packState(),
             popupBlocked = quiz.popupLoggedFor > 0L,
+            vendor = Vendor.current,
+            bgRestricted = bg.bgRestricted,
+            frequentBgKills = bg.frequentKills,
+            offlineVoiceReady = Voice.hasOfflineBackup(this),
+            age = quiz.age,
         )
         val open = EnvCheck.openCount(items)
-        popupMenu(anchor, below = true) { dismiss ->
-            listOf(envCheckHead(open)) + items.map { item -> envCheckRow(item) { dismiss(); fixEnv(item) } }
+        val hasAdb = tv && items.any { it.adb.isNotEmpty() }
+        popupMenu(anchor, below = true, maxWidthDp = 540) { dismiss ->
+            buildList {
+                add(envCheckHead(open, hasAdb))
+                items.forEach { item -> add(envCheckRow(item) { dismiss(); fixEnv(item) }) }
+                add(envLogRow { dismiss(); submitDiagNow() })
+            }
         }
     }
 
     /** The pop-up's title row: the verdict at a glance. Focusable, so the pop-up's first focus lands here. */
-    private fun envCheckHead(open: Int): View {
+    private fun envCheckHead(open: Int, showAdbTip: Boolean): View {
         val name = label(if (open == 0) "环境检测：全部通过" else "环境检测：$open 项待处理", 17f).apply {
             setTextColor(if (open == 0) ENV_OK else ENV_BAD)
             maxLines = 2
         }
-        val sub = label(if (open == 0) "答题所需的授权与服务都已就绪。" else "红叉项按提示操作；带「点本行」的可直接打开对应设置。", 13f).apply {
+        val ip = dev.plume.web.WebAdminServer.lanIp()
+        val adbTip = if (showAdbTip) {
+            val conn = if (ip.isNotEmpty()) "adb connect $ip:5555" else "adb connect <电视IP>:5555"
+            "\n电脑连电视：$conn\n${EnvCheck.vendorAdbGuide(Vendor.current)}"
+        } else ""
+        val subText = (if (open == 0) "答题所需的授权与服务都已就绪。" else "红叉项按提示操作；带「点本行」的可直接打开对应设置。") + adbTip
+        val sub = label(subText, 13f).apply {
             setTextColor(valueInk())
-            maxLines = 2
+            maxLines = 6
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -4969,6 +4988,50 @@ class MainActivity : Activity() {
             addView(sub, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
             panelFocus(this, 12, null, null) { f -> sub.setTextColor(valueInk(f)) }
         }
+    }
+
+    private fun envLogRow(action: () -> Unit): View {
+        val code = ReportUpload.shortCode(this)
+        val name = label("提交诊断日志  设备码 $code", 16f).apply { setTextColor(restInk()); panelShadow() }
+        val note = label("遇到弹不出题、后台失效或朗读异常时，点本行立即上传日志并把设备码发给客服；也可用手机管理后台导出日志文件。", 13f).apply {
+            setTextColor(valueInk())
+            panelShadow()
+            maxLines = 4
+        }
+        val mark = label("↑", 17f).apply {
+            setTextColor(ENV_WARN)
+            gravity = Gravity.CENTER
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            addView(mark, LinearLayout.LayoutParams(dp(26), dp(26)))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(name)
+                addView(note, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(10) })
+            setOnClickListener { action() }
+            panelFocus(this, 12, null, null) { focused ->
+                name.setTextColor(if (focused) focusInk() else restInk())
+                note.setTextColor(valueInk(focused))
+            }
+        }
+    }
+
+    private fun submitDiagNow() {
+        toast("正在上传诊断日志…")
+        Thread {
+            val res = ReportUpload.uploadNow(applicationContext, "tv_env_check")
+            ui.post {
+                if (res.ok) {
+                    toast("诊断日志已上传！设备码：${res.deviceCode}（共 ${res.eventCount} 条），请发给客服", long = true)
+                } else {
+                    toast("上传失败（${res.error}），可在手机管理后台「环境检测」导出日志", long = true)
+                }
+            }
+        }.start()
     }
 
     /** One check: the mark in its colour, the name, and — while it fails — the fix under both. */
@@ -4996,7 +5059,7 @@ class MainActivity : Activity() {
         val note = if (fixText.isEmpty()) null else label(fixText, 13f).apply {
             setTextColor(valueInk())
             panelShadow()
-            maxLines = 8 // label() defaults to one line; a fix wraps
+            maxLines = 14 // label() defaults to one line; a fix with adb commands wraps
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -5197,11 +5260,12 @@ class MainActivity : Activity() {
     private var moveOnce = false // moving one app from the hold menu: OK places it and editing ends
 
     private fun startEdit(grab: View?, once: Boolean = false) {
+        val target = grab ?: appRow.getChildAt(0) ?: return
         editing = true
         moveOnce = once
         appsTitle.text = if (once) getString(R.string.moving_hint) else getString(R.string.editing_hint)
         appsTitle.visibility = View.VISIBLE
-        (grab ?: appRow.getChildAt(0)).requestFocus()
+        target.requestFocus()
         setGrabbed(grab)
     }
 

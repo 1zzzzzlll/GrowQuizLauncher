@@ -41,12 +41,72 @@ object EnvCheck {
     val ADB_OVERLAY = listOf("adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow")
     val ADB_EXACT_ALARM = listOf("adb shell appops set $PKG SCHEDULE_EXACT_ALARM allow")
     val ADB_BATTERY = listOf("adb shell dumpsys deviceidle whitelist +$PKG")
+    val ADB_BG_ALIVE = listOf(
+        "adb shell dumpsys deviceidle whitelist +$PKG",
+        "adb shell appops set $PKG RUN_IN_BACKGROUND allow",
+        "adb shell appops set $PKG RUN_ANY_IN_BACKGROUND allow",
+    )
+    const val ADB_STANDBY_ACTIVE = "adb shell am set-standby-bucket $PKG active"
     val ADB_NOTIFICATION = listOf("adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS")
     val ADB_FULL_SCREEN = listOf("adb shell appops set $PKG USE_FULL_SCREEN_INTENT allow")
     val ADB_HOME_SERVICE = listOf(
         "adb shell settings put secure enabled_accessibility_services $PKG/dev.plume.HomeOverride",
         "adb shell settings put secure accessibility_enabled 1",
     )
+    val ADB_LOGCAT = listOf(
+        "adb logcat -d -t 500 > growquiz-logcat.txt",
+        "adb shell dumpsys dropbox --print data_app_crash > growquiz-crash.txt",
+    )
+
+    /** Brand-specific system-settings instructions for keeping the process alive in background. */
+    fun vendorBgGuide(vendor: String, tv: Boolean): String = when (vendor) {
+        Vendor.SKYWORTH -> if (tv) {
+            "创维/酷开：在「应用管理/酷开系统优化/后台清理白名单」里允许「宝贝成长桌面」自启动并关闭后台清理；如无入口，请执行下方 adb 保活命令并开启主屏幕键服务。"
+        } else {
+            "创维：在「设置 → 应用 → 宝贝成长桌面 → 电池」选无限制并允许自启动。"
+        }
+        Vendor.XIAOMI -> if (tv) {
+            "小米/红米电视：在「安全中心/应用管理」里给本应用开启自启动、关闭省电清理，并建议开启主屏幕键服务。"
+        } else {
+            "小米/红米：在「设置 → 应用设置 → 应用管理 → 宝贝成长桌面」开启自启动，并在「省电策略」里选「无限制」。"
+        }
+        Vendor.HUAWEI -> if (tv) {
+            "华为智慧屏：在「应用管理 → 权限/启动管理」里改为手动管理，打开允许自启动、关联启动与后台活动。"
+        } else {
+            "华为/荣耀：在「设置 → 应用和服务 → 应用启动管理」关闭本应用的自动管理，打开允许自启动、关联启动、后台活动。"
+        }
+        Vendor.TCL, Vendor.FFALCON -> if (tv) {
+            "TCL/雷鸟：在「卫士/内存清理」里把本应用加入白名单并允许自启动；同时务必开启「悬浮窗权限」和「主屏幕键服务」。"
+        } else {
+            "TCL：在「设置 → 应用 → 宝贝成长桌面 → 电池」选不限制并允许后台运行。"
+        }
+        Vendor.HISENSE -> if (tv) {
+            "海信/VIDAA：在「聚好用/应用管理/清理加速白名单」里锁定本应用并允许自启动。"
+        } else {
+            "海信：在「设置 → 应用 → 宝贝成长桌面 → 电池」选不限制。"
+        }
+        Vendor.KONKA -> if (tv) {
+            "康佳：在「应用管理/系统管家 → 自启动与后台保护」里放行本应用。"
+        } else {
+            "康佳：在「设置 → 应用 → 宝贝成长桌面 → 电池」选不限制。"
+        }
+        else -> if (tv) {
+            "若系统会杀后台：请在电视自带的「应用管理/管家/省电/内存清理白名单」里允许本应用自启动和后台运行。"
+        } else {
+            "请在「设置 → 应用 → 宝贝成长桌面 → 电池/耗电保护」里设为不限制并允许自启动、后台活动。"
+        }
+    }
+
+    /** Short brand-specific steps to enable ADB debugging on a TV. */
+    fun vendorAdbGuide(vendor: String): String = when (vendor) {
+        Vendor.SKYWORTH -> "创维/酷开开启 ADB：设置 → 本机信息，遥控器按「上上下下左右左右」进工厂菜单（部分机型密码 123456）→ 高级设置 → 开启 ADB。"
+        Vendor.XIAOMI -> "小米/红米开启 ADB：设置 → 账号与安全 → 打开「ADB 调试」（新系统在「我的设备」连点版本号 7 次后进开发者选项）。"
+        Vendor.HUAWEI -> "华为智慧屏开启 ADB：设置 → 关于本机，连点版本号 7 次 → 系统和更新 → 开发者选项 → 打开 USB 调试和 ADB 调试并重启。"
+        Vendor.TCL, Vendor.FFALCON -> "TCL/雷鸟开启 ADB：设置 → 系统 → 本机信息，遥控器按「上、下、左、右」弹出 ADB 开关。"
+        Vendor.HISENSE -> "海信/VIDAA 开启 ADB：设置 → 关于本机连点版本号 7 次，或「我的应用 → VIDAA 助手 → 设置 → 电视调试授权」。"
+        Vendor.KONKA -> "康佳开启 ADB：按菜单键输入 2008 进工厂菜单开启 ADB，或连点版本号 7 次进开发者选项。"
+        else -> "通用开启 ADB：设置 → 关于本机 → 连点版本号 7 次 → 开发者选项 → 打开 USB/ADB/网络调试。"
+    }
 
     /**
      * The checks in the order both screens show them.
@@ -75,6 +135,11 @@ object EnvCheck {
         ttsWanted: Boolean,
         pack: String = "",
         popupBlocked: Boolean = false,
+        vendor: String = Vendor.OTHER,
+        bgRestricted: Boolean = false,
+        frequentBgKills: Boolean = false,
+        offlineVoiceReady: Boolean = true,
+        age: Int = 7,
     ): List<Item> {
         val tv = form != DeviceForm.PHONE && form != DeviceForm.TABLET
         // TV: the adb commands are the fix, so every row carries them; phone: the settings page is.
@@ -93,8 +158,8 @@ object EnvCheck {
         val out = ArrayList<Item>(8)
         out += grant(
             Key.OVERLAY, "悬浮窗权限", overlay, "已允许", "未允许",
-            if (popupBlocked) "已检测到定时弹题被系统拦截！没有它，看视频时到点弹不出答题页，切走后也回不来。"
-            else "没有它，看视频时到点可能弹不出答题页，切走后也回不来。",
+            if (popupBlocked) "已检测到定时弹题被系统拦截！使用云视听小电视等视频软件时，没有它到点弹不出答题页，切走后也回不来。"
+            else "没有它，使用云视听小电视等视频软件时到点可能弹不出答题页，切走后也回不来。",
             "设置 → 应用 → 特殊应用权限 → 显示在其他应用上层", ADB_OVERLAY,
         )
         if (sdk >= 31) out += grant(
@@ -102,10 +167,32 @@ object EnvCheck {
             "没有它，答题时间可能被系统推迟几分钟。",
             "设置 → 应用 → 特殊权限 → 闹钟和提醒", ADB_EXACT_ALARM,
         )
-        out += grant(
-            Key.BATTERY, "电池不受限制", batteryFree, "不限制", "受限制",
-            "系统会在后台冻结本应用，到点不弹题。",
-            "设置 → 应用 → 宝贝成长桌面 → 电池里选「不限制」", ADB_BATTERY,
+        val bgOk = batteryFree && !bgRestricted && !frequentBgKills
+        val bgDetail = when {
+            bgOk -> "正常保活"
+            frequentBgKills -> "频繁被后台强杀"
+            bgRestricted -> "后台受限制"
+            else -> "受限制"
+        }
+        val bgReason = when {
+            frequentBgKills -> "已检测到应用在后台反复被系统强杀！系统杀掉进程后，只有桌面在前台才能进管理后台和答题。"
+            bgRestricted -> "系统限制了本应用后台运行！后台被限制后，只有桌面在前台才能进管理后台和答题。"
+            else -> "系统会在后台冻结或清理本应用，导致进不了管理后台、到点不弹题。"
+        }
+        val bgAdb = if (bgOk || !tv) emptyList() else buildList {
+            addAll(ADB_BG_ALIVE)
+            if (sdk >= 28) add(ADB_STANDBY_ACTIVE)
+        }
+        out += Item(
+            Key.BATTERY, "电池与后台保活",
+            if (bgOk) State.PASS else State.FAIL,
+            bgDetail,
+            if (bgOk) "" else "$bgReason ${vendorBgGuide(vendor, tv)}" + if (tv) {
+                " 也可连接电脑执行下方保活命令。"
+            } else {
+                " 点本行可直接打开电池设置。"
+            },
+            bgAdb,
         )
         if (sdk >= 33) out += grant(
             Key.NOTIFICATION, "通知权限", notifications, "已允许", "未允许",
@@ -151,9 +238,29 @@ object EnvCheck {
         // The pack is different: it is downloaded and enabled from inside the app, which is the only
         // route that works on a TV with no settings page and no install permission (see docs/VOICE.md).
         if (ttsWanted) out += when (tts) {
-            "cloud" -> Item(Key.TTS, "语音朗读引擎", State.PASS, "云端语音", "")
-            "available" -> Item(Key.TTS, "语音朗读引擎", State.PASS, "电视自带引擎", "")
-            "embedded" -> Item(Key.TTS, "语音朗读引擎", State.PASS, "内置语音", "")
+            "cloud" -> if (!offlineVoiceReady) {
+                Item(
+                    Key.TTS, "语音朗读引擎", State.WARN,
+                    "云端语音（缺离线兜底）" + if (age > 10) "（${age}岁不自动朗读）" else "",
+                    "当前仅靠网络朗读，网络波动时可能读不完或无声。点本行下载约 28 MB 内置离线语音，断网自动衔接。",
+                )
+            } else {
+                Item(
+                    Key.TTS, "语音朗读引擎", State.PASS,
+                    "云端语音" + if (age > 10) "（${age}岁不自动朗读）" else "",
+                    "",
+                )
+            }
+            "available" -> Item(
+                Key.TTS, "语音朗读引擎", State.PASS,
+                "电视自带引擎" + if (age > 10) "（${age}岁不自动朗读）" else "",
+                "",
+            )
+            "embedded" -> Item(
+                Key.TTS, "语音朗读引擎", State.PASS,
+                "内置语音" + if (age > 10) "（${age}岁不自动朗读）" else "",
+                "",
+            )
             "initializing" -> Item(
                 Key.TTS, "语音朗读引擎", State.WARN, "加载中",
                 "语音正在加载，稍等片刻再进来看一眼。",

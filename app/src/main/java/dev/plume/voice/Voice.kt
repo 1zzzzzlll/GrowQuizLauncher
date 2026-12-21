@@ -41,6 +41,14 @@ object Voice {
     /** True when the active engine pronounces English words and option letters A..D natively. */
     fun isBilingual(): Boolean = usesCloud()
 
+    /** True when an offline voice pack or system TTS engine exists to back up cloud speech. */
+    fun hasOfflineBackup(context: Context): Boolean {
+        val ctx = context.applicationContext
+        if (PackStore.ready(ctx) != null && EmbeddedTts.reason() == null) return true
+        if (QuizVoice.isReady()) return true
+        return dev.plume.quiz.TtsProbe.engineNames(ctx).isNotEmpty()
+    }
+
     /**
      * Whether the next offline sentence goes through the bundled voice pack. Also starts that voice
      * when it is the one that should answer, so a pack loaded while the app runs needs no restart.
@@ -122,9 +130,13 @@ object Voice {
             return
         }
         if (cloudEnabled(app) && (!CloudTts.isCoolingDown() || CloudTts.hasCachedParts(app, first, rest))) {
-            val ok = CloudTts.speakParts(app, first, rest) {
-                speakPartsOfflineFallback(app, first, rest)
-            }
+            val ok = CloudTts.speakParts(
+                context = app,
+                first = first,
+                rest = rest,
+                onFallbackFirst = { speakPartsOfflineFallback(app, first, rest) },
+                onFallbackRest = { speakOfflineFallback(app, rest, flush = true) },
+            )
             if (ok) return
         }
         speakPartsOfflineFallback(app, first, rest)
@@ -136,15 +148,27 @@ object Voice {
         flush: Boolean,
         onDone: (() -> Unit)? = null,
     ): Boolean {
-        if (canFallbackEmbedded() && EmbeddedTts.isReady()) {
+        if (canFallbackEmbedded() && (EmbeddedTts.isReady() || EmbeddedTts.isLoading())) {
             return EmbeddedTts.speak(app, text, flush, onDone)
         }
         QuizVoice.warm(app)
-        return QuizVoice.speak(text, flush, onDone)
+        val ok = QuizVoice.speak(text, flush, onDone)
+        if (!ok) {
+            dev.plume.DiagLog.event(
+                "tts_silent",
+                describe(),
+                mapOf(
+                    "cloudCool" to CloudTts.isCoolingDown().toString(),
+                    "pack" to (PackStore.ready(app) != null).toString(),
+                    "embLoad" to EmbeddedTts.isLoading().toString(),
+                ),
+            )
+        }
+        return ok
     }
 
     private fun speakPartsOfflineFallback(app: Context, first: String, rest: String) {
-        if (canFallbackEmbedded() && EmbeddedTts.isReady()) {
+        if (canFallbackEmbedded() && (EmbeddedTts.isReady() || EmbeddedTts.isLoading())) {
             // Queue stem and options separately so low-power 32-bit TVs finish and play the stem
             // immediately instead of computing the entire question + options before the first sound.
             EmbeddedTts.speak(app, first, flush = true)
@@ -152,8 +176,19 @@ object Voice {
             return
         }
         QuizVoice.warm(app)
-        QuizVoice.speak(first, flush = true)
+        val ok = QuizVoice.speak(first, flush = true)
         if (rest.isNotBlank()) QuizVoice.speak(rest, flush = false)
+        if (!ok) {
+            dev.plume.DiagLog.event(
+                "tts_silent",
+                describe(),
+                mapOf(
+                    "cloudCool" to CloudTts.isCoolingDown().toString(),
+                    "pack" to (PackStore.ready(app) != null).toString(),
+                    "embLoad" to EmbeddedTts.isLoading().toString(),
+                ),
+            )
+        }
     }
 
     /** Pre-fetches or pre-synthesises a question that is not on screen yet. */

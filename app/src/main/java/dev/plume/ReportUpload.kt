@@ -41,7 +41,134 @@ object ReportUpload {
     private const val DNS_RETRY_WAIT_MS = 5_000L
     private const val MAX_BODY = 512 * 1024
 
+    data class ManualResult(
+        val ok: Boolean,
+        val deviceCode: String,
+        val eventCount: Int,
+        val error: String = "",
+        val sentAt: Long = 0L,
+    )
+
     @Volatile private var sending = false
+
+    /** Persistent random UUID identifying this device in compatibility reports. */
+    fun deviceId(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_ID, null) ?: UUID.randomUUID().toString()
+            .also { prefs.edit().putString(KEY_ID, it).apply() }
+    }
+
+    /** Short 8-character uppercase device code a parent can read to support. */
+    fun shortCode(context: Context): String = deviceId(context).take(8).uppercase(java.util.Locale.US)
+
+    /** Returns `(lastAttemptAt, lastOk)` from SharedPreferences. */
+    fun lastUploadStatus(context: Context): Pair<Long, Boolean> {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getLong(KEY_LAST, 0L) to prefs.getBoolean(KEY_LAST_OK, true)
+    }
+
+    /** Builds report JSON string plus `(eventCount, lastLine)`. Progressively trims oldest events if oversized. */
+    private fun buildPayload(
+        context: Context,
+        manual: Boolean,
+        userNote: String,
+        sentAt: Long,
+        lastLine: String?,
+    ): Triple<String, Int, String?> {
+        val app = context.applicationContext
+        val id = deviceId(app)
+        val code = id.take(8).uppercase(java.util.Locale.US)
+        val probe = DeviceProbe.collect(app)
+        val crash = CrashLog.peek(app) ?: ""
+        val cleanNote = userNote.trim().take(200)
+        var lines = if (manual) {
+            DiagLog.recentLines(app, 500)
+        } else {
+            DiagLog.eventsSince(app, sentAt - INTERVAL_MS * 2, lastLine)
+        }
+        while (true) {
+            val events = JSONArray()
+            lines.forEach { events.put(it) }
+            val json = JSONObject()
+                .put("id", id)
+                .put("deviceCode", code)
+                .put("sentAt", sentAt)
+                .put("manual", manual)
+                .put("userNote", cleanNote)
+                .put("probe", probe)
+                .put("crash", crash)
+                .put("events", events)
+                .toString()
+            if (json.length <= MAX_BODY || lines.size <= 20) {
+                return Triple(json, lines.size, lines.lastOrNull())
+            }
+            lines = lines.drop((lines.size / 4).coerceAtLeast(1))
+        }
+    }
+
+    /** Public report builder for offline export (GET /api/diag/export). */
+    fun buildReportJson(context: Context, manual: Boolean = true, userNote: String = ""): Pair<String, Int> {
+        val (json, count, _) = buildPayload(context, manual, userNote, System.currentTimeMillis(), null)
+        return json to count
+    }
+
+    /**
+     * Synchronous manual upload (call off the main thread). Used by TV EnvCheck and WebAdmin so a
+     * parent can send logs on demand and immediately get a short device code for support.
+     */
+    fun uploadNow(context: Context, userNote: String = ""): ManualResult {
+        val app = context.applicationContext
+        val code = shortCode(app)
+        if (URL.isBlank() || TOKEN.isBlank()) {
+            return ManualResult(ok = false, deviceCode = code, eventCount = 0, error = "未配置日志服务器")
+        }
+        if (!online(app)) {
+            return ManualResult(ok = false, deviceCode = code, eventCount = 0, error = "当前设备未联网")
+        }
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val sentAt = System.currentTimeMillis()
+        val (body, count, tailLine) = buildPayload(app, manual = true, userNote = userNote, sentAt = sentAt, lastLine = null)
+        var lastErr = ""
+        for (attempt in 0..1) {
+            val conn = (URL(URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("X-Report-Token", TOKEN)
+            }
+            try {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+                val respCode = conn.responseCode
+                if (respCode in 200..299) {
+                    CrashLog.markUploaded(app)
+                    val edit = prefs.edit()
+                        .putLong(KEY_LAST, sentAt)
+                        .putBoolean(KEY_LAST_OK, true)
+                    tailLine?.let { edit.putString(KEY_LAST_LINE, it) }
+                    edit.apply()
+                    DiagLog.event("report_upload_ok", "manual", mapOf("events" to count.toString()))
+                    return ManualResult(ok = true, deviceCode = code, eventCount = count, sentAt = sentAt)
+                }
+                lastErr = "HTTP $respCode"
+                DiagLog.event("report_upload_fail", "manual http $respCode")
+                break
+            } catch (e: java.io.IOException) {
+                if (attempt == 0 && e is java.net.UnknownHostException) {
+                    runCatching { Thread.sleep(DNS_RETRY_WAIT_MS) }
+                    continue
+                }
+                lastErr = e.message ?: e.javaClass.simpleName
+                DiagLog.event("report_upload_fail", "manual $lastErr")
+                break
+            } finally {
+                conn.disconnect()
+            }
+        }
+        prefs.edit().putLong(KEY_LAST, sentAt).putBoolean(KEY_LAST_OK, false).apply()
+        return ManualResult(ok = false, deviceCode = code, eventCount = count, error = lastErr.ifEmpty { "发送失败" }, sentAt = sentAt)
+    }
 
     /**
      * Pure-JVM throttle decision:
@@ -96,20 +223,13 @@ object ReportUpload {
     private fun send(context: Context, prefs: android.content.SharedPreferences): Boolean {
         if (URL.isBlank() || TOKEN.isBlank()) return false
         val sentAt = System.currentTimeMillis()
-        val id = prefs.getString(KEY_ID, null) ?: UUID.randomUUID().toString()
-            .also { prefs.edit().putString(KEY_ID, it).apply() }
-        val events = JSONArray()
-        // The report continues after the line the last one ended with, whatever the clock said when
-        // the lines were written (see DiagLog.sinceLine).
-        val lines = DiagLog.eventsSince(context, sentAt - INTERVAL_MS * 2, prefs.getString(KEY_LAST_LINE, null))
-        lines.forEach { events.put(it) }
-        val body = JSONObject()
-            .put("id", id)
-            .put("sentAt", sentAt)
-            .put("probe", DeviceProbe.collect(context))
-            .put("crash", CrashLog.peek(context) ?: "")
-            .put("events", events)
-            .toString()
+        val (body, eventCount, tailLine) = buildPayload(
+            context = context,
+            manual = false,
+            userNote = "",
+            sentAt = sentAt,
+            lastLine = prefs.getString(KEY_LAST_LINE, null),
+        )
         if (body.length > MAX_BODY) {
             DiagLog.event("report_upload_fail", "too_large ${body.length}")
             return false // a flood stays on disk; the trim keeps the newest
@@ -130,8 +250,8 @@ object ReportUpload {
                 val code = conn.responseCode
                 if (code in 200..299) {
                     CrashLog.markUploaded(context)
-                    lines.lastOrNull()?.let { last -> prefs.edit().putString(KEY_LAST_LINE, last).apply() }
-                    DiagLog.event("report_upload_ok", "", mapOf("events" to events.length().toString()))
+                    tailLine?.let { last -> prefs.edit().putString(KEY_LAST_LINE, last).apply() }
+                    DiagLog.event("report_upload_ok", "", mapOf("events" to eventCount.toString()))
                     return true
                 } else {
                     DiagLog.event("report_upload_fail", "http $code")

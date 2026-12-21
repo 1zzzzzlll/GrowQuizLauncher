@@ -120,4 +120,15 @@ class VoicePackTest {
         assertEquals(CloudTts.COOLDOWN_MS, CloudTts.cooldownDurationMs(isDnsFailure = false))
         assertTrue(CloudTts.DNS_COOLDOWN_MS < CloudTts.COOLDOWN_MS)
     }
+
+    @Test fun cloudTtsPlaybackWaitProtectsUnindexedPipedMp3s() {
+        // Missing duration (-1 or 0) still gets a generous text-length-based budget >= 8 s.
+        assertTrue(CloudTts.playbackWaitMs(reportedDurationMs = -1, textLength = 10) >= 8_000L)
+        assertTrue(CloudTts.playbackWaitMs(reportedDurationMs = 0, textLength = 40) >= 19_000L)
+        // Underestimated duration never cuts a long question short.
+        assertTrue(CloudTts.playbackWaitMs(reportedDurationMs = 1_500, textLength = 35) >= 17_000L)
+        // Long real duration is padded by 3 s and capped at 50 s.
+        assertEquals(28_000L, CloudTts.playbackWaitMs(reportedDurationMs = 25_000, textLength = 10))
+        assertEquals(50_000L, CloudTts.playbackWaitMs(reportedDurationMs = 60_000, textLength = 100))
+    }
 }

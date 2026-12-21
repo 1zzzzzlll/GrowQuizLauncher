@@ -10,6 +10,7 @@ class App : Application() {
         super.onCreate()
         DiagLog.init(this)
         CrashLog.install(this)
+        val bg = BgHealth.noteAppStart(this)
         // GrowQuiz: the guard asks the system for a foreground service, and on some firmwares that
         // request is only answered while one of our pages is on screen (see QuizGuardService.sync).
         // One place decides "visible", so the desktop, the quiz page and the phone-side settings all
@@ -29,7 +30,17 @@ class App : Application() {
             override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
             override fun onActivityDestroyed(activity: Activity) {}
         })
-        DiagLog.event("app_start", "", mapOf("vendor" to Vendor.current))
+        val startKv = mutableMapOf(
+            "vendor" to Vendor.current,
+            "bootStarts" to bg.bootStarts.toString(),
+            "batteryFree" to dev.plume.quiz.QuizReady.batteryFree(this).toString(),
+            "bgRestricted" to bg.bgRestricted.toString(),
+        )
+        if (bg.lastExitReason.isNotEmpty()) {
+            startKv["exitReason"] = bg.lastExitReason
+            startKv["exitImp"] = bg.lastExitImportance.toString()
+        }
+        DiagLog.event("app_start", "", startKv)
         // A process start is a chance to report an alarm whose quiz pop-up never appeared; the
         // audit no-ops when there is nothing overdue (e.g. the alarm that woke this very process).
         dev.plume.quiz.QuizAlarmReceiver.auditSwallowed(this)

@@ -178,6 +178,10 @@ object QuizReturn {
         return target
     }
 
+    /** Read-only peek of the last tracked app package for diagnostic attribution. */
+    fun peekLastPkg(context: Context): String =
+        prefs(context).getString(KEY_PKG, null).orEmpty()
+
     /**
      * The package captured by the quiz that just ended, cleared so one quiz returns at most once.
      * Null when this quiz covered the desktop or did not capture anything.

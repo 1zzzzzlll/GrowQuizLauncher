@@ -120,6 +120,13 @@
     .cmd{display:flex;gap:8px;align-items:flex-start;margin-top:7px}
     .cmd code{flex:1;min-width:0;display:block;padding:8px 10px;line-height:1.5}
     .cmd .copy{flex:none;width:auto;padding:8px 14px;font-size:12px;border-radius:8px}
+    .env-box{margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--line)}
+    .env-box h3{margin:0 0 8px;color:var(--text);font-size:14px;font-weight:600}
+    .env-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+    .env-chip{width:auto;padding:6px 10px;font-size:12px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--muted);font-weight:500}
+    .env-chip.on{border-color:var(--gold);color:var(--gold);background:rgba(255,209,102,.12)}
+    .env-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+    .env-actions button,.env-actions a{padding:11px 12px;font-size:14px;text-align:center;text-decoration:none;border-radius:12px;display:block;font-weight:600}
 
     /* ---- 编辑题底部弹层 ---- */
     .sheet-mask{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:50;display:flex;align-items:flex-end;justify-content:center}
@@ -588,6 +595,29 @@
       <h2>环境检测</h2>
       <p class="muted" style="margin-top:0;font-size:13px">绿勾为已通过；红叉需要处理：电视上优先用给出的 adb 命令（点「复制」后可交给电脑或手机上的 AI 助手代为执行），手机/平板按提示在设置里开启即可。</p>
       <div id="envList"></div>
+      <div id="envAllAdb" class="env-box hidden">
+        <h3>一键复制全部修复命令</h3>
+        <div id="envAdbGuide" class="env-fix" style="margin-top:0;margin-bottom:6px"></div>
+        <div class="cmd"><code id="envAllCmd" style="white-space:pre-wrap"></code><button id="envCopyAll" class="ghost copy">复制全部</button></div>
+      </div>
+      <div class="env-box">
+        <h3>问题反馈与诊断日志</h3>
+        <div id="diagMeta" class="env-fix" style="margin-top:0"></div>
+        <div class="env-chips">
+          <button type="button" class="env-chip" data-note="云视听小电视弹不出题">云视听小电视弹不出题</button>
+          <button type="button" class="env-chip" data-note="后台掉线进不了管理台">后台掉线进不了管理台</button>
+          <button type="button" class="env-chip" data-note="朗读中断或无声">朗读中断或无声</button>
+        </div>
+        <input id="diagNote" placeholder="可补充问题现象（可选，例如正在看哪个软件）" style="padding:10px 12px;font-size:13px">
+        <div class="env-actions">
+          <button id="diagUploadBtn" class="primary">一键上传诊断日志</button>
+          <a id="diagExportBtn" class="ghost" href="/api/diag/export" download>导出日志文件</a>
+        </div>
+        <div id="diagMsg" class="msg"></div>
+        <div class="env-fix" style="margin-top:10px">如需深度排查闪退或系统强杀，可连电脑执行以下命令把文件发给客服：</div>
+        <div class="cmd"><code>adb logcat -d -t 500 &gt; growquiz-logcat.txt</code><button class="ghost copy" data-cmd="adb logcat -d -t 500 > growquiz-logcat.txt">复制</button></div>
+        <div class="cmd"><code>adb shell dumpsys dropbox --print data_app_crash &gt; growquiz-crash.txt</code><button class="ghost copy" data-cmd="adb shell dumpsys dropbox --print data_app_crash > growquiz-crash.txt">复制</button></div>
+      </div>
       <button id="envClose" class="ghost" style="margin-top:16px">关闭</button>
     </div>
   </div>
@@ -668,9 +698,16 @@
     // 没有引擎时不必再让人用 adb 装 APP：应用自带语音模型，下载到电视上就能读。
     function voiceRow(s) {
       const pack = s.pack || 'none', pctVal = s.packPct || 0;
-      if (s.tts === 'cloud') return { name: '语音朗读引擎', ok: true, st: '云端语音', fix: '', adb: [] };
-      if (s.tts === 'embedded') return { name: '语音朗读引擎', ok: true, st: '内置语音', fix: '', adb: [] };
-      if (s.tts === 'available') return { name: '语音朗读引擎', ok: true, st: '电视自带引擎', fix: '', adb: [] };
+      const ageNote = (s.age || 0) > 10 ? '（' + s.age + '岁不自动朗读）' : '';
+      if (s.tts === 'cloud') {
+        if (s.offlineVoiceReady === false) {
+          return { name: '语音朗读引擎', ok: false, warn: true, st: '云端语音（缺离线兜底）' + ageNote,
+            fix: '当前仅靠网络朗读，网络波动时可能读不完或无声。在「设置 → 语音朗读」下载约 28 MB 内置离线语音，断网自动衔接。', adb: [] };
+        }
+        return { name: '语音朗读引擎', ok: true, st: '云端语音' + ageNote, fix: '', adb: [] };
+      }
+      if (s.tts === 'embedded') return { name: '语音朗读引擎', ok: true, st: '内置语音' + ageNote, fix: '', adb: [] };
+      if (s.tts === 'available') return { name: '语音朗读引擎', ok: true, st: '电视自带引擎' + ageNote, fix: '', adb: [] };
       if (s.tts === 'initializing') return { name: '语音朗读引擎', ok: false, warn: true, st: '加载中', fix: '语音正在加载，稍等片刻再检测一次。', adb: [] };
       if (pack === 'downloading') return { name: '语音朗读引擎', ok: false, warn: true, st: '正在下载 ' + pctVal + '%', fix: '内置语音正在下载，下完自动启用，不用留在这个页面。', adb: [] };
       if (pack === 'unpacking') return { name: '语音朗读引擎', ok: false, warn: true, st: '正在安装', fix: '内置语音正在解压，马上就好。', adb: [] };
@@ -695,18 +732,36 @@
       const blocked = s.overlay !== true && (s.popupBlockedAt || 0) > 0;
       rows.push(grant('悬浮窗权限', s.overlay === true, '已允许', '未允许',
         blocked
-          ? '已检测到定时弹题被系统拦截！没有它，看视频时到点弹不出答题页，切走后也回不来。'
-          : '没有它，看视频时到点可能弹不出答题页，切走后也回不来。',
+          ? '已检测到定时弹题被系统拦截！使用云视听小电视等视频软件时，没有它到点弹不出答题页，切走后也回不来。'
+          : '没有它，使用云视听小电视等视频软件时到点可能弹不出答题页，切走后也回不来。',
         '设置 → 应用 → 特殊应用权限 → 显示在其他应用上层',
         ['adb shell appops set ' + PKG + ' SYSTEM_ALERT_WINDOW allow']));
       if (sdk >= 31) rows.push(grant('闹钟和提醒', s.exactAlarm === true, '已允许', '未允许',
         '没有它，答题时间可能被系统推迟几分钟。',
         '设置 → 应用 → 特殊权限 → 闹钟和提醒',
-        ['adb shell pm grant ' + PKG + ' android.permission.SCHEDULE_EXACT_ALARM']));
-      rows.push(grant('电池不受限制', !missing.includes('battery'), '不限制', '受限制',
-        '系统会在后台冻结本应用，到点不弹题。',
-        '设置 → 应用 → 宝贝成长桌面 → 电池里选「不限制」',
-        ['adb shell dumpsys deviceidle whitelist +' + PKG]));
+        ['adb shell appops set ' + PKG + ' SCHEDULE_EXACT_ALARM allow']));
+      const batteryOk = s.batteryFree !== undefined ? s.batteryFree === true : !missing.includes('battery');
+      const bgRestricted = s.bgRestricted === true;
+      const frequentKills = s.frequentBgKills === true;
+      const bgOk = batteryOk && !bgRestricted && !frequentKills;
+      const bgSt = bgOk ? '正常保活' : frequentKills ? '频繁被后台强杀' : bgRestricted ? '后台受限制' : '受限制';
+      const bgReason = frequentKills
+        ? '已检测到应用在后台反复被系统强杀！系统杀掉进程后，只有桌面在前台才能进管理后台和答题。'
+        : bgRestricted
+          ? '系统限制了本应用后台运行！后台被限制后，只有桌面在前台才能进管理后台和答题。'
+          : '系统会在后台冻结或清理本应用，导致进不了管理后台、到点不弹题。';
+      const bgAdb = (bgOk || !tv) ? [] : [
+        'adb shell dumpsys deviceidle whitelist +' + PKG,
+        'adb shell appops set ' + PKG + ' RUN_IN_BACKGROUND allow',
+        'adb shell appops set ' + PKG + ' RUN_ANY_IN_BACKGROUND allow'
+      ].concat(sdk >= 28 ? ['adb shell am set-standby-bucket ' + PKG + ' active'] : []);
+      rows.push({
+        name: '电池与后台保活',
+        ok: bgOk,
+        st: bgSt,
+        fix: bgOk ? '' : bgReason + ' ' + (s.vendorBgGuide || '请在系统应用管理/电池设置里设为不限制并允许自启动。') + (tv ? ' 也可连接电脑执行下方保活命令。' : ''),
+        adb: bgAdb
+      });
       if (sdk >= 33) rows.push(grant('通知权限', !missing.includes('notification'), '已允许', '未允许',
         '弹题的全屏提醒靠通知兜底。',
         '设置 → 应用 → 宝贝成长桌面 → 通知',
@@ -765,7 +820,9 @@
 
     function openEnv() {
       if (!lastStatus) return;
-      $('envList').innerHTML = envChecks(lastStatus).map(r => {
+      const s = lastStatus;
+      const rows = envChecks(s);
+      $('envList').innerHTML = rows.map(r => {
         const cls = r.ok ? 'ok' : r.warn ? 'warn' : 'bad';
         const mark = r.ok ? '✓' : r.warn ? '!' : '✗';
         const fix = r.fix ? '<div class="env-fix">' + esc(r.fix) + '</div>' : '';
@@ -775,9 +832,56 @@
           '<div class="env-main"><div class="env-name">' + esc(r.name) + '<span class="env-st">' + esc(r.st || '') + '</span></div>' +
           fix + cmds + '</div></div>';
       }).join('');
-      $('envList').querySelectorAll('.copy').forEach(btn => btn.onclick = () => copyText(btn.dataset.cmd, btn));
+      const uniqCmds = [];
+      rows.forEach(r => { if (!r.ok) (r.adb || []).forEach(c => { if (!uniqCmds.includes(c)) uniqCmds.push(c); }); });
+      if (uniqCmds.length > 0) {
+        const connect = 'adb connect ' + (s.lanIp || '<电视IP>') + ':5555';
+        const fullCmd = [connect].concat(uniqCmds).join('\n');
+        $('envAdbGuide').textContent = s.vendorAdbGuide || '';
+        $('envAllCmd').textContent = fullCmd;
+        $('envCopyAll').dataset.cmd = fullCmd;
+        $('envAllAdb').classList.remove('hidden');
+      } else {
+        $('envAllAdb').classList.add('hidden');
+      }
+      const code = s.deviceCode || '--';
+      const upInfo = s.lastUploadAt > 0
+        ? ('上次上传：' + ago(s.lastUploadAt) + (s.lastUploadOk === false ? '（失败）' : '（成功）'))
+        : '尚未自动上传';
+      const extraInfo = (s.bootStarts > 0 ? (' · 本次开机启动 ' + s.bootStarts + ' 次') : '')
+        + (s.lastExitReason ? (' · 上次退出：' + s.lastExitReason) : '');
+      $('diagMeta').innerHTML = '设备码：<code>' + esc(code) + '</code> · 机型：' + esc(s.model || '--')
+        + ' · 版本：v' + esc(s.appVersion || '--') + ' · ' + esc(upInfo + extraInfo);
+      $('diagExportBtn').setAttribute('download', 'growquiz-diag-' + code + '.json');
+      $('diagMsg').textContent = '';
+      $('envModal').querySelectorAll('.copy').forEach(btn => btn.onclick = () => copyText(btn.dataset.cmd, btn));
       $('envModal').classList.remove('hidden');
     }
+
+    document.querySelectorAll('.env-chip').forEach(chip => {
+      chip.onclick = () => {
+        document.querySelectorAll('.env-chip').forEach(c => c.classList.remove('on'));
+        chip.classList.add('on');
+        $('diagNote').value = chip.dataset.note || '';
+      };
+    });
+    $('diagUploadBtn').onclick = async () => {
+      const btn = $('diagUploadBtn'), outEl = $('diagMsg');
+      btn.disabled = true;
+      msg(outEl, '正在上传诊断日志…', true);
+      try {
+        const res = await api('/api/diag/upload', { note: $('diagNote').value.trim() });
+        if (res.ok) {
+          msg(outEl, '已上传 ' + (res.eventCount || 0) + ' 条日志！请把设备码 ' + (res.deviceCode || '') + ' 发给客服。', true);
+        } else {
+          msg(outEl, '上传失败（' + (res.error || '未知错误') + '），可点击右侧「导出日志文件」发给客服。', false);
+        }
+      } catch (e) {
+        msg(outEl, '上传失败（' + e.message + '），可点击右侧「导出日志文件」发给客服。', false);
+      } finally {
+        btn.disabled = false;
+      }
+    };
 
     // http 局域网页面没有 clipboard API，退回 execCommand；两者都失败就提示长按复制。
     async function copyText(text, btn) {
