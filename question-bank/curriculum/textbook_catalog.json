@@ -1,7 +1,7 @@
 {
   "source": "国家中小学智慧教育平台 (basic.smartedu.cn)",
-  "moduleVersion": 256764072,
-  "crawledAt": "2026-12-14T17:32:28Z",
+  "moduleVersion": 475883314,
+  "crawledAt": "2026-12-21T09:01:38Z",
   "bookCount": 99,
   "books": [
     {
@@ -1974,6 +1974,7 @@
           "index": 3,
           "unit": "三 多位数乘两位数",
           "lessons": [
+            "两位数（或几百几十）乘一位数的口算乘法",
             "多位数乘两位数（不进位）",
             "多位数乘两位数（进位）",
             "乘数中间或末尾有0的乘法",
@@ -2176,6 +2177,15 @@
             "13 普罗米修斯",
             "14* 女娲补天",
             "语文园地"
+          ]
+        },
+        {
+          "index": 4,
+          "unit": "第五单元",
+          "lessons": [
+            "15 麻雀.",
+            "16 爬天都峰",
+            "生活万花筒.."
           ]
         }
       ]
@@ -2780,6 +2790,14 @@
           "lessons": [
             "Part A How can we stay healthy?",
             "Part B How can good habits help us?"
+          ]
+        },
+        {
+          "index": 4,
+          "unit": "Unit 5 Food we eat",
+          "lessons": [
+            "Part A What do we eat?",
+            "Part B Where does our food come from?"
           ]
         }
       ]
@@ -3490,6 +3508,22 @@
             "Part A Why do we use money?",
             "Part B How can we use money wisely?"
           ]
+        },
+        {
+          "index": 4,
+          "unit": "Unit 5 Exploring space",
+          "lessons": [
+            "Part A What can we see in the sky?",
+            "Part B What do we know about Earth and its neighbours?"
+          ]
+        },
+        {
+          "index": 5,
+          "unit": "Unit 6 Energy, nature and us",
+          "lessons": [
+            "Part A Where do we get energy?",
+            "Part B How do we save energy?"
+          ]
         }
       ]
     },
@@ -3540,6 +3574,15 @@
             "12 穷人",
             "13 金色的鱼钩",
             "笑与泪，经历与成长"
+          ]
+        },
+        {
+          "index": 4,
+          "unit": "第五单元",
+          "lessons": [
+            "14 灯光",
+            "15 盼",
+            "围绕中心意思写"
           ]
         }
       ]
@@ -6445,6 +6488,15 @@
             "27.1 反比例函数的概念",
             "27.2 反比例函数的图象和性质",
             "27.3 实际问题与反比例函数",
+            "小结"
+          ]
+        },
+        {
+          "index": 3,
+          "unit": "第二十八章 旋转",
+          "lessons": [
+            "28.1 图形的旋转",
+            "28.2 中心对称",
             "小结"
           ]
         }
